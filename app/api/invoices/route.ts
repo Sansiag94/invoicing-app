@@ -21,7 +21,7 @@ import {
 } from "@/lib/invoice";
 import { getInvoiceVatConfigurationError } from "@/lib/vat";
 import { getOutstandingInvoiceAmount, getSettledPaymentAmount } from "@/lib/payments";
-import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates";
+import { convertWithRate, getChfAccountingConversion, getCurrencyConversion } from "@/lib/exchangeRates";
 
 type LineItemInput = {
   description: unknown;
@@ -274,25 +274,52 @@ export async function POST(request: Request) {
       return apiError("discountValue cannot be greater than 100 for percentage discounts", 400);
     }
 
-    const computedTotals = calculateInvoiceTotals(parsedLineItems, { discountType, discountValue });
-    const subtotal = computedTotals.subtotal;
-    const taxAmount = computedTotals.taxAmount;
-    const totalAmount = computedTotals.totalAmount;
     const requestedCurrency = asString(body.currency);
     if (requestedCurrency && !isSupportedInvoiceCurrency(requestedCurrency.toUpperCase())) {
       return apiError("currency must be CHF or EUR", 400);
     }
 
-    const fallbackBusinessCurrency = normalizeInvoiceCurrency(business.currency, "CHF");
+    const sourceCurrency = normalizeInvoiceCurrency(business.currency, "CHF");
     const selectedCurrency = normalizeInvoiceCurrency(
-      requestedCurrency ? requestedCurrency.toUpperCase() : client.preferredInvoiceCurrency || fallbackBusinessCurrency,
+      requestedCurrency ? requestedCurrency.toUpperCase() : client.preferredInvoiceCurrency || sourceCurrency,
       "CHF"
     );
+    const invoiceCurrencyConversion = await getCurrencyConversion(sourceCurrency, selectedCurrency);
     const accountingConversion = await getChfAccountingConversion(selectedCurrency);
+    const sourceAccountingConversion = await getChfAccountingConversion(sourceCurrency);
 
-    if (!accountingConversion) {
-      return apiError("Could not load the CHF exchange rate for this invoice currency. Please try again.", 503);
+    if (!invoiceCurrencyConversion || !accountingConversion || !sourceAccountingConversion) {
+      return apiError("Could not load the exchange rate for this invoice currency. Please try again.", 503);
     }
+
+    const invoiceLineItems = parsedLineItems.map((item) => {
+      const unitPrice = convertWithRate(item.unitPrice, invoiceCurrencyConversion.rate);
+      const lineDiscountValue =
+        item.discountType === "fixed"
+          ? convertWithRate(item.discountValue, invoiceCurrencyConversion.rate)
+          : item.discountValue;
+      const total = calculateLineNetAmount({
+        quantity: item.quantity,
+        unitPrice,
+        taxRate: item.taxRate,
+        discountType: item.discountType,
+        discountValue: lineDiscountValue,
+      });
+
+      return {
+        ...item,
+        unitPrice,
+        discountValue: lineDiscountValue,
+        total,
+      };
+    });
+    const invoiceDiscountValue =
+      discountType === "fixed" ? convertWithRate(discountValue, invoiceCurrencyConversion.rate) : discountValue;
+    const sourceTotals = calculateInvoiceTotals(parsedLineItems, { discountType, discountValue });
+    const invoiceTotals = calculateInvoiceTotals(invoiceLineItems, {
+      discountType,
+      discountValue: invoiceDiscountValue,
+    });
 
     const normalizedStatus = normalizeStatus(body.status);
     if (
@@ -317,23 +344,23 @@ export async function POST(request: Request) {
         dueDate,
         subject,
         reference,
-        subtotal,
-        taxAmount,
-        totalAmount,
+        subtotal: invoiceTotals.subtotal,
+        taxAmount: invoiceTotals.taxAmount,
+        totalAmount: invoiceTotals.totalAmount,
         accountingCurrency: "CHF",
         accountingExchangeRate: accountingConversion.rate,
-        accountingSubtotal: convertWithRate(subtotal, accountingConversion.rate),
-        accountingTaxAmount: convertWithRate(taxAmount, accountingConversion.rate),
-        accountingTotalAmount: convertWithRate(totalAmount, accountingConversion.rate),
+        accountingSubtotal: convertWithRate(sourceTotals.subtotal, sourceAccountingConversion.rate),
+        accountingTaxAmount: convertWithRate(sourceTotals.taxAmount, sourceAccountingConversion.rate),
+        accountingTotalAmount: convertWithRate(sourceTotals.totalAmount, sourceAccountingConversion.rate),
         discountType,
-        discountValue,
+        discountValue: invoiceDiscountValue,
         status: normalizedStatus,
         currency: selectedCurrency,
         notes,
         paymentNote,
         publicToken: crypto.randomUUID(),
         lineItems: {
-          create: parsedLineItems.map((item, index) => ({
+          create: invoiceLineItems.map((item, index) => ({
             position: index,
             description: item.description,
             quantity: item.quantity,

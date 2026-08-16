@@ -10,6 +10,7 @@ type InvoiceCreateSidebarProps = {
   issueDate: string;
   dueDate: string;
   currency: InvoiceCurrency;
+  targetCurrency?: InvoiceCurrency;
   subtotal: number;
   taxAmount: number;
   totalAmount: number;
@@ -23,6 +24,7 @@ export default function InvoiceCreateSidebar({
   issueDate,
   dueDate,
   currency,
+  targetCurrency,
   subtotal,
   taxAmount,
   totalAmount,
@@ -77,8 +79,15 @@ export default function InvoiceCreateSidebar({
           <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-4 dark:bg-slate-900">
             <div className="flex items-center gap-2 text-slate-500">
               <FileText className="h-4 w-4" />
-              <span className="text-xs font-semibold uppercase tracking-wide">Totals</span>
+              <span className="text-xs font-semibold uppercase tracking-wide">
+                {targetCurrency ? "Totals before conversion" : "Totals"}
+              </span>
             </div>
+            {targetCurrency ? (
+              <p className="text-xs leading-5 text-slate-500">
+                You enter prices in {currency}. The final invoice will be converted to {targetCurrency}.
+              </p>
+            ) : null}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:bg-slate-950/60">
               <div className="mb-2 flex items-center justify-between text-slate-600">
                 <span>Subtotal</span>

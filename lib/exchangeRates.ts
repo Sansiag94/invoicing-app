@@ -18,12 +18,74 @@ export type ChfAccountingConversion = {
   date: string | null;
 };
 
+export type CurrencyConversion = {
+  sourceCurrency: "CHF" | "EUR";
+  targetCurrency: "CHF" | "EUR";
+  rate: number;
+  date: string | null;
+};
+
 export function convertWithRate(amount: number, rate: number): number {
   if (!Number.isFinite(amount) || !Number.isFinite(rate)) {
     return 0;
   }
 
   return Math.round(amount * rate * 100) / 100;
+}
+
+export async function getCurrencyConversion(
+  sourceCurrency: string,
+  targetCurrency: string
+): Promise<CurrencyConversion | null> {
+  const normalizedSource = sourceCurrency.trim().toUpperCase();
+  const normalizedTarget = targetCurrency.trim().toUpperCase();
+
+  if (
+    (normalizedSource !== "CHF" && normalizedSource !== "EUR") ||
+    (normalizedTarget !== "CHF" && normalizedTarget !== "EUR")
+  ) {
+    return null;
+  }
+
+  if (normalizedSource === normalizedTarget) {
+    return {
+      sourceCurrency: normalizedSource,
+      targetCurrency: normalizedTarget,
+      rate: 1,
+      date: null,
+    };
+  }
+
+  try {
+    const response = await fetch(
+      `https://api.frankfurter.app/latest?from=${normalizedSource}&to=${normalizedTarget}`,
+      { next: { revalidate: 60 * 60 * 6 } }
+    );
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const data = (await response.json()) as ExchangeRateResponse;
+    const rate = data.rates?.[normalizedTarget];
+
+    if (!rate || !Number.isFinite(rate)) {
+      return null;
+    }
+
+    return {
+      sourceCurrency: normalizedSource,
+      targetCurrency: normalizedTarget,
+      rate,
+      date: data.date ?? null,
+    };
+  } catch (error) {
+    console.warn(
+      `[exchange-rates] Unable to load ${normalizedSource} to ${normalizedTarget} conversion`,
+      error
+    );
+    return null;
+  }
 }
 
 export async function getApproximateCurrencyConversions(

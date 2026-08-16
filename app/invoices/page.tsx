@@ -389,6 +389,8 @@ function InvoicePageContent() {
     [clientId, clients]
   );
   const invoiceCurrency: "CHF" | "EUR" = selectedClient?.preferredInvoiceCurrency === "EUR" ? "EUR" : businessCurrency;
+  const lineItemEntryCurrency: "CHF" | "EUR" = businessCurrency;
+  const convertsInvoiceCurrency = invoiceCurrency !== lineItemEntryCurrency;
   const activeFilterLabel = useMemo(() => {
     if (!statusFilter) return null;
     if (statusFilter === "paid") return "Paid";
@@ -1912,7 +1914,15 @@ function InvoicePageContent() {
 
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Label>Line Items</Label>
+                    <div className="space-y-1">
+                      <Label>Line Items</Label>
+                      {convertsInvoiceCurrency ? (
+                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                          Enter your normal prices in {lineItemEntryCurrency}. The final invoice for this
+                          client will be converted to {invoiceCurrency}.
+                        </p>
+                      ) : null}
+                    </div>
                     <Button asChild variant="outline" size="sm">
                       <Link href="/catalog">Service Catalog</Link>
                     </Button>
@@ -1960,7 +1970,7 @@ function InvoicePageContent() {
                               value={item.description}
                               placeholder="Description"
                               portfolioItems={portfolioItems}
-                              currency={invoiceCurrency}
+                              currency={lineItemEntryCurrency}
                               onChange={(value) => updateLineItem(index, "description", value)}
                               onSelect={(portfolioItem) => applyPortfolioItemToLineItem(index, portfolioItem.id)}
                             />
@@ -1988,7 +1998,7 @@ function InvoicePageContent() {
                             </div>
 
                             <div className="space-y-2">
-                              <Label htmlFor={`unit-price-${index}`}>Unit Price</Label>
+                              <Label htmlFor={`unit-price-${index}`}>Unit Price ({lineItemEntryCurrency})</Label>
                               <Input
                                 id={`unit-price-${index}`}
                                 type="number"
@@ -2019,7 +2029,7 @@ function InvoicePageContent() {
                               >
                                 <option value="none">No discount</option>
                                 <option value="percentage">Percent %</option>
-                                <option value="fixed">Fixed {invoiceCurrency}</option>
+                                <option value="fixed">Fixed {lineItemEntryCurrency}</option>
                               </Select>
                             </div>
                             <div className="space-y-2">
@@ -2062,7 +2072,7 @@ function InvoicePageContent() {
                             <div className="space-y-2">
                               <Label>Line Total</Label>
                               <div className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium">
-                                {calculateLineNetAmount(item).toFixed(2)}
+                                {lineItemEntryCurrency} {calculateLineNetAmount(item).toFixed(2)}
                               </div>
                             </div>
                           </div>
@@ -2093,7 +2103,7 @@ function InvoicePageContent() {
                     >
                       <span className="col-start-2">Description</span>
                       <span className="col-start-3">Qty</span>
-                      <span className="col-start-4">Unit Price</span>
+                      <span className="col-start-4">Unit Price ({lineItemEntryCurrency})</span>
                       <span className="col-start-5">Discount</span>
                       <span className="col-start-6">Tax %</span>
                       <span className="col-start-7">Line Total</span>
@@ -2133,7 +2143,7 @@ function InvoicePageContent() {
                             value={item.description}
                             placeholder="Description"
                             portfolioItems={portfolioItems}
-                            currency={invoiceCurrency}
+                            currency={lineItemEntryCurrency}
                             onChange={(value) => updateLineItem(index, "description", value)}
                             onSelect={(portfolioItem) => applyPortfolioItemToLineItem(index, portfolioItem.id)}
                           />
@@ -2175,7 +2185,7 @@ function InvoicePageContent() {
                             >
                               <option value="none">None</option>
                               <option value="percentage">%</option>
-                              <option value="fixed">{invoiceCurrency}</option>
+                              <option value="fixed">{lineItemEntryCurrency}</option>
                             </Select>
                             <Input
                               type="number"
@@ -2203,7 +2213,9 @@ function InvoicePageContent() {
                               </option>
                             ))}
                           </Select>
-                          <span className="text-sm">{calculateLineNetAmount(item).toFixed(2)}</span>
+                          <span className="text-sm">
+                            {lineItemEntryCurrency} {calculateLineNetAmount(item).toFixed(2)}
+                          </span>
                           <Button variant="ghost" size="icon" onClick={() => removeLineItem(index)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
@@ -2234,7 +2246,7 @@ function InvoicePageContent() {
                     >
                       <option value="none">No full-bill discount</option>
                       <option value="percentage">Percent %</option>
-                      <option value="fixed">Fixed {invoiceCurrency}</option>
+                      <option value="fixed">Fixed {lineItemEntryCurrency}</option>
                     </Select>
                   </div>
                   <div className="space-y-2">
@@ -2264,7 +2276,8 @@ function InvoicePageContent() {
                 client={selectedClient}
                 issueDate={issueDate}
                 dueDate={dueDate}
-                currency={invoiceCurrency}
+                currency={lineItemEntryCurrency}
+                targetCurrency={convertsInvoiceCurrency ? invoiceCurrency : undefined}
                 subtotal={totals.subtotal}
                 taxAmount={totals.taxAmount}
                 totalAmount={totals.totalAmount}

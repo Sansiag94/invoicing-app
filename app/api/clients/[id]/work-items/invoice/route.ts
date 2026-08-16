@@ -8,13 +8,14 @@ import { getDefaultDueDate, getTodayDateInputValue } from "@/lib/invoiceDates";
 import { buildDefaultInvoiceMessage, buildDefaultInvoicePaymentNote, buildWorkItemInvoiceSubject } from "@/lib/invoiceLanguage";
 import {
   calculateInvoiceTotals,
+  calculateLineNetAmount,
   formatDraftInvoiceNumber,
   normalizeInvoiceCurrency,
 } from "@/lib/invoice";
 import { logInvoiceEvent } from "@/lib/invoiceActivity";
 import prisma from "@/lib/prisma";
 import { getInvoiceVatConfigurationError } from "@/lib/vat";
-import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates";
+import { convertWithRate, getChfAccountingConversion, getCurrencyConversion } from "@/lib/exchangeRates";
 
 type CreateDraftFromWorkItemsBody = {
   itemIds?: unknown;
@@ -170,12 +171,29 @@ export async function POST(
       return apiError(vatConfigurationError, 400);
     }
 
-    const computedTotals = calculateInvoiceTotals(lineItems);
-    const invoiceCurrency = normalizeInvoiceCurrency(client.preferredInvoiceCurrency || business.currency, "CHF");
+    const sourceCurrency = normalizeInvoiceCurrency(business.currency, "CHF");
+    const invoiceCurrency = normalizeInvoiceCurrency(client.preferredInvoiceCurrency || sourceCurrency, "CHF");
+    const invoiceCurrencyConversion = await getCurrencyConversion(sourceCurrency, invoiceCurrency);
     const accountingConversion = await getChfAccountingConversion(invoiceCurrency);
-    if (!accountingConversion) {
-      return apiError("Could not load the CHF exchange rate for this invoice currency. Please try again.", 503);
+    const sourceAccountingConversion = await getChfAccountingConversion(sourceCurrency);
+    if (!invoiceCurrencyConversion || !accountingConversion || !sourceAccountingConversion) {
+      return apiError("Could not load the exchange rate for this invoice currency. Please try again.", 503);
     }
+    const invoiceLineItems = lineItems.map((item) => {
+      const unitPrice = convertWithRate(item.unitPrice, invoiceCurrencyConversion.rate);
+
+      return {
+        ...item,
+        unitPrice,
+        total: calculateLineNetAmount({
+          quantity: item.quantity,
+          unitPrice,
+          taxRate: item.taxRate,
+        }),
+      };
+    });
+    const sourceTotals = calculateInvoiceTotals(lineItems);
+    const invoiceTotals = calculateInvoiceTotals(invoiceLineItems);
 
     const senderName = getInvoiceSenderName(business);
     const notes = buildInvoiceNotesFromSettings(client, senderName, business.defaultInvoiceMessage);
@@ -197,21 +215,21 @@ export async function POST(
           issueDate,
           dueDate,
           subject: buildWorkItemInvoiceSubject(workItems.map((item) => item.serviceDate), client.language),
-          subtotal: computedTotals.subtotal,
-          taxAmount: computedTotals.taxAmount,
-          totalAmount: computedTotals.totalAmount,
+          subtotal: invoiceTotals.subtotal,
+          taxAmount: invoiceTotals.taxAmount,
+          totalAmount: invoiceTotals.totalAmount,
           accountingCurrency: "CHF",
           accountingExchangeRate: accountingConversion.rate,
-          accountingSubtotal: convertWithRate(computedTotals.subtotal, accountingConversion.rate),
-          accountingTaxAmount: convertWithRate(computedTotals.taxAmount, accountingConversion.rate),
-          accountingTotalAmount: convertWithRate(computedTotals.totalAmount, accountingConversion.rate),
+          accountingSubtotal: convertWithRate(sourceTotals.subtotal, sourceAccountingConversion.rate),
+          accountingTaxAmount: convertWithRate(sourceTotals.taxAmount, sourceAccountingConversion.rate),
+          accountingTotalAmount: convertWithRate(sourceTotals.totalAmount, sourceAccountingConversion.rate),
           status: InvoiceStatus.draft,
           currency: invoiceCurrency,
           notes,
           paymentNote,
           publicToken: crypto.randomUUID(),
           lineItems: {
-            create: lineItems.map((item, index) => ({
+            create: invoiceLineItems.map((item, index) => ({
               position: index,
               description: item.description,
               quantity: item.quantity,
