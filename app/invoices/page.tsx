@@ -4,7 +4,7 @@ import Link from "next/link";
 import { FocusEvent, ReactNode, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createPortal } from "react-dom";
-import { BellRing, CalendarClock, CheckCircle2, ChevronDown, ChevronUp, CircleOff, Copy, FileCheck2, FilePenLine, GripVertical, MoreHorizontal, Plus, RotateCcw, Send, Trash2 } from "lucide-react";
+import { BellRing, CalendarClock, CheckCircle2, ChevronDown, ChevronUp, CircleOff, Copy, Eye, FileCheck2, FilePenLine, GripVertical, MoreHorizontal, Plus, RotateCcw, Send, Trash2 } from "lucide-react";
 import BillingPlanChip from "@/components/billing/BillingPlanChip";
 import UpgradeDialog from "@/components/billing/UpgradeDialog";
 import { arrayMove } from "@/lib/arrayMove";
@@ -2607,7 +2607,7 @@ function InvoicePageContent() {
                         <Send className="h-4 w-4" />
                         {isSendingId === invoice.id ? "Sending..." : "Send Invoice"}
                       </Button>
-                    ) : invoice.status === "paid" ? (
+                    ) : invoice.status === "paid" && hasInvoiceClientEmail(invoice) ? (
                       <Button
                         variant="secondary"
                         size="sm"
@@ -2625,7 +2625,7 @@ function InvoicePageContent() {
                             ? "Send Paid"
                             : "Send"}
                       </Button>
-                    ) : invoice.status === "sent" || invoice.status === "overdue" ? (
+                    ) : (invoice.status === "sent" || invoice.status === "overdue") && hasInvoiceClientEmail(invoice) ? (
                       <Button
                         variant="secondary"
                         size="sm"
@@ -2639,10 +2639,23 @@ function InvoicePageContent() {
                         <BellRing className="h-4 w-4" />
                         {isSendingReminderId === invoice.id ? "Sending..." : "Reminder"}
                       </Button>
+                    ) : invoice.status === "issued" || invoice.status === "sent" || invoice.status === "overdue" || invoice.status === "paid" ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleOpenInvoice(invoice.id);
+                        }}
+                        className="col-span-2"
+                      >
+                        <Eye className="h-4 w-4" />
+                        Open / Download
+                      </Button>
                     ) : (
                       <div className="col-span-2">{renderActionMenu(invoice, "w-full", "w-full")}</div>
                     )}
-                    {invoice.status === "draft" || invoice.status === "issued" || invoice.status === "sent" || invoice.status === "overdue" ? (
+                    {invoice.status === "draft" || invoice.status === "issued" || invoice.status === "sent" || invoice.status === "overdue" || invoice.status === "paid" ? (
                       <div className="col-span-2">{renderActionMenu(invoice, "w-full", "w-full")}</div>
                     ) : null}
                   </div>
