@@ -12,6 +12,7 @@ import {
 } from "@/lib/invoice";
 import { getInvoiceVatConfigurationError } from "@/lib/vat";
 import { getSettledPaymentAmount } from "@/lib/payments";
+import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates";
 
 type UpdateInvoiceStatusBody = {
   status?: unknown;
@@ -92,6 +93,15 @@ export async function PATCH(
         await assertBusinessCanIssueInvoice(businessId);
       }
 
+      let accountingExchangeRate = invoice.accountingExchangeRate;
+      if (!accountingExchangeRate || !Number.isFinite(accountingExchangeRate)) {
+        const accountingConversion = await getChfAccountingConversion(invoice.currency);
+        if (!accountingConversion) {
+          return apiError("Could not load the CHF exchange rate for this invoice currency. Please try again.", 503);
+        }
+        accountingExchangeRate = accountingConversion.rate;
+      }
+
       const updated = await prisma.$transaction(async (tx) => {
         let officialInvoiceNumber = invoice.invoiceNumber;
         const issuedAt =
@@ -141,6 +151,9 @@ export async function PATCH(
               provider: "bank_transfer",
               amount: remainingAmount,
               currency: invoice.currency,
+              accountingCurrency: "CHF",
+              accountingExchangeRate,
+              accountingAmount: convertWithRate(remainingAmount, accountingExchangeRate),
               status: "manual_paid",
               reference: "manual-status",
               paidAt: new Date(),

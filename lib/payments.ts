@@ -3,33 +3,52 @@ export const SETTLED_PAYMENT_STATUSES = ["manual_paid", "paid", "succeeded"] as 
 export type PaymentLike = {
   amount: number;
   status: string;
+  accountingAmount?: number | null;
 };
 
 export function isSettledPaymentStatus(status: string): boolean {
   return SETTLED_PAYMENT_STATUSES.includes(status as (typeof SETTLED_PAYMENT_STATUSES)[number]);
 }
 
+function getPaymentReportingAmount(payment: PaymentLike): number {
+  return typeof payment.accountingAmount === "number" && Number.isFinite(payment.accountingAmount)
+    ? payment.accountingAmount
+    : payment.amount;
+}
+
 export function getSettledPaymentAmount(payments: PaymentLike[]): number {
   return payments
     .filter((payment) => isSettledPaymentStatus(payment.status))
-    .reduce((sum, payment) => sum + payment.amount, 0);
+    .reduce((sum, payment) => sum + getPaymentReportingAmount(payment), 0);
 }
 
 export function getOutstandingInvoiceAmount(invoice: {
   status?: string;
   totalAmount: number;
+  accountingTotalAmount?: number | null;
   payments: PaymentLike[];
 }): number {
   if (invoice.status === "paid" || invoice.status === "cancelled") {
     return 0;
   }
 
-  return Math.max(0, invoice.totalAmount - getSettledPaymentAmount(invoice.payments));
+  const invoiceAmount =
+    typeof invoice.accountingTotalAmount === "number" && Number.isFinite(invoice.accountingTotalAmount)
+      ? invoice.accountingTotalAmount
+      : invoice.totalAmount;
+
+  return Math.max(0, invoiceAmount - getSettledPaymentAmount(invoice.payments));
 }
 
 export function isInvoiceFullySettled(invoice: {
   totalAmount: number;
+  accountingTotalAmount?: number | null;
   payments: PaymentLike[];
 }): boolean {
-  return getSettledPaymentAmount(invoice.payments) >= invoice.totalAmount - 0.005;
+  const invoiceAmount =
+    typeof invoice.accountingTotalAmount === "number" && Number.isFinite(invoice.accountingTotalAmount)
+      ? invoice.accountingTotalAmount
+      : invoice.totalAmount;
+
+  return getSettledPaymentAmount(invoice.payments) >= invoiceAmount - 0.005;
 }

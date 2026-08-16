@@ -100,17 +100,30 @@ function isSettledPaymentStatus(status: string): boolean {
   return SETTLED_PAYMENT_STATUSES.includes(status);
 }
 
-function getSettledPaymentAmount(payments: Array<{ amount: number; status: string }>): number {
+function getAccountingPaymentAmount(payment: { amount: number; accountingAmount?: number | null }): number {
+  return typeof payment.accountingAmount === "number" && Number.isFinite(payment.accountingAmount)
+    ? payment.accountingAmount
+    : payment.amount;
+}
+
+function getInvoiceAccountingTotal(invoice: { totalAmount: number; accountingTotalAmount?: number | null }): number {
+  return typeof invoice.accountingTotalAmount === "number" && Number.isFinite(invoice.accountingTotalAmount)
+    ? invoice.accountingTotalAmount
+    : invoice.totalAmount;
+}
+
+function getSettledPaymentAmount(payments: Array<{ amount: number; status: string; accountingAmount?: number | null }>): number {
   return payments
     .filter((payment) => isSettledPaymentStatus(payment.status))
-    .reduce((sum, payment) => sum + payment.amount, 0);
+    .reduce((sum, payment) => sum + getAccountingPaymentAmount(payment), 0);
 }
 
 function getInvoiceOutstandingAmount(invoice: {
   totalAmount: number;
-  payments: Array<{ amount: number; status: string }>;
+  accountingTotalAmount?: number | null;
+  payments: Array<{ amount: number; status: string; accountingAmount?: number | null }>;
 }): number {
-  return Math.max(0, invoice.totalAmount - getSettledPaymentAmount(invoice.payments));
+  return Math.max(0, getInvoiceAccountingTotal(invoice) - getSettledPaymentAmount(invoice.payments));
 }
 
 function buildMonthBuckets(range: AnalyticsDateRange): Array<{ key: string; label: string }> {
@@ -162,10 +175,10 @@ export function toMonthlyReportRecord(report: MonthlyReportDbRecord): MonthlyRep
 export async function buildAnalyticsOverview(
   db: PrismaClient,
   businessId: string,
-  businessCurrency: string,
+  _businessCurrency: string,
   range: AnalyticsDateRange
 ): Promise<Omit<AnalyticsOverview, "monthlyReports">> {
-  const currency: InvoiceCurrency = normalizeExpenseCurrency(businessCurrency, "CHF");
+  const currency: InvoiceCurrency = "CHF";
   const months = buildMonthBuckets(range);
 
   const [
@@ -185,6 +198,7 @@ export async function buildAnalyticsOverview(
       select: {
         id: true,
         amount: true,
+        accountingAmount: true,
         status: true,
         createdAt: true,
         invoice: {
@@ -212,8 +226,9 @@ export async function buildAnalyticsOverview(
       select: {
         status: true,
         totalAmount: true,
+        accountingTotalAmount: true,
         payments: {
-          select: { amount: true, status: true },
+          select: { amount: true, accountingAmount: true, status: true },
         },
       },
     }),
@@ -229,6 +244,7 @@ export async function buildAnalyticsOverview(
         issuedAt: true,
         issueDate: true,
         totalAmount: true,
+        accountingTotalAmount: true,
         client: {
           select: {
             id: true,
@@ -271,11 +287,12 @@ export async function buildAnalyticsOverview(
   const paymentDelays: number[] = [];
 
   for (const payment of settledPaymentsRaw) {
-    totalRevenue += payment.amount;
+    const accountingAmount = getAccountingPaymentAmount(payment);
+    totalRevenue += accountingAmount;
 
     const revenueMonthKey = getMonthKey(payment.createdAt);
     if (monthlyRevenue.has(revenueMonthKey)) {
-      monthlyRevenue.set(revenueMonthKey, (monthlyRevenue.get(revenueMonthKey) ?? 0) + payment.amount);
+      monthlyRevenue.set(revenueMonthKey, (monthlyRevenue.get(revenueMonthKey) ?? 0) + accountingAmount);
     }
 
     const diffMs = payment.createdAt.getTime() - payment.invoice.issueDate.getTime();
@@ -309,7 +326,7 @@ export async function buildAnalyticsOverview(
     .reduce((sum, invoice) => sum + getInvoiceOutstandingAmount(invoice), 0);
   const issuedInRangeSummary = issuedInRangeRaw.reduce(
     (summary, invoice) => ({
-      issuedAmount: summary.issuedAmount + invoice.totalAmount,
+      issuedAmount: summary.issuedAmount + getInvoiceAccountingTotal(invoice),
       issuedCount: summary.issuedCount + 1,
     }),
     { issuedAmount: 0, issuedCount: 0 }
@@ -325,21 +342,22 @@ export async function buildAnalyticsOverview(
   } | null = null;
 
   for (const invoice of issuedInRangeRaw) {
+    const invoiceAccountingTotal = getInvoiceAccountingTotal(invoice);
     const billedMonthKey = getMonthKey(invoice.issuedAt ?? invoice.issueDate);
     if (monthlyBilled.has(billedMonthKey)) {
-      monthlyBilled.set(billedMonthKey, (monthlyBilled.get(billedMonthKey) ?? 0) + invoice.totalAmount);
+      monthlyBilled.set(billedMonthKey, (monthlyBilled.get(billedMonthKey) ?? 0) + invoiceAccountingTotal);
       monthlyInvoiceCount.set(billedMonthKey, (monthlyInvoiceCount.get(billedMonthKey) ?? 0) + 1);
     }
 
     const clientId = invoice.client.id;
     const clientName = invoice.client.companyName || invoice.client.contactName || invoice.client.email || "Client";
-    if (largestInvoice === null || invoice.totalAmount > largestInvoice.amount) {
+    if (largestInvoice === null || invoiceAccountingTotal > largestInvoice.amount) {
       largestInvoice = {
         invoiceId: invoice.id,
         invoiceNumber: invoice.invoiceNumber,
         clientName,
         issueDate: invoice.issueDate.toISOString(),
-        amount: invoice.totalAmount,
+        amount: invoiceAccountingTotal,
       };
     }
 
@@ -349,7 +367,7 @@ export async function buildAnalyticsOverview(
     billedClientMap.set(clientId, {
       clientId,
       clientName,
-      revenue: (existingClient?.revenue ?? 0) + invoice.totalAmount,
+      revenue: (existingClient?.revenue ?? 0) + invoiceAccountingTotal,
       invoiceIds,
     });
   }

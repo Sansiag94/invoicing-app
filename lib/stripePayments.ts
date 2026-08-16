@@ -31,7 +31,7 @@ export async function recordStripePaymentFromSession(
   const result = await prisma.$transaction(async (tx) => {
     const invoice = await tx.invoice.findUnique({
       where: { id: invoiceId },
-      select: { status: true },
+      select: { status: true, currency: true, accountingExchangeRate: true },
     });
 
     if (!invoice) {
@@ -125,12 +125,26 @@ export async function recordStripePaymentFromSession(
 
     await clearCheckoutSession();
 
+    const amountPaid = typeof session.amount_total === "number" ? session.amount_total / 100 : 0;
+    const accountingExchangeRate =
+      typeof invoice.accountingExchangeRate === "number" && Number.isFinite(invoice.accountingExchangeRate)
+        ? invoice.accountingExchangeRate
+        : invoice.currency === "CHF"
+          ? 1
+          : null;
+
     await tx.payment.create({
       data: {
         invoiceId,
         provider: "stripe",
-        amount: typeof session.amount_total === "number" ? session.amount_total / 100 : 0,
+        amount: amountPaid,
         currency: session.currency?.toUpperCase() ?? "USD",
+        accountingCurrency: "CHF",
+        accountingExchangeRate,
+        accountingAmount:
+          accountingExchangeRate === null
+            ? null
+            : Math.round(amountPaid * accountingExchangeRate * 100) / 100,
         status: session.payment_status,
         reference,
       },

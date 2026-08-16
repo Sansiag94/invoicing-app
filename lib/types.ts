@@ -70,6 +70,7 @@ export interface ClientSummary {
   language: InvoiceLanguage;
   vatNumber: string | null;
   defaultInvoiceMessage?: string | null;
+  preferredInvoiceCurrency?: InvoiceCurrency;
 }
 
 export interface BusinessSettingsData {
@@ -115,6 +116,11 @@ export interface BusinessSettingsData {
   defaultInvoiceMessage?: string | null;
   defaultInvoiceAttachmentUrl?: string | null;
   defaultInvoiceAttachmentName?: string | null;
+  eurPaymentAccountHolder?: string | null;
+  eurPaymentIban?: string | null;
+  eurPaymentBic?: string | null;
+  revolutLink?: string | null;
+  revolutTag?: string | null;
 }
 
 export interface InvoiceSummary {
@@ -132,6 +138,11 @@ export interface InvoiceSummary {
   subtotal: number;
   taxAmount: number;
   totalAmount: number;
+  accountingCurrency?: "CHF";
+  accountingExchangeRate?: number | null;
+  accountingSubtotal?: number | null;
+  accountingTaxAmount?: number | null;
+  accountingTotalAmount?: number | null;
   paidAmount?: number;
   amountDue?: number;
   notes: string | null;
@@ -148,6 +159,9 @@ export interface InvoicePaymentRecord {
   provider: string;
   amount: number;
   currency: string;
+  accountingCurrency?: "CHF";
+  accountingExchangeRate?: number | null;
+  accountingAmount?: number | null;
   status: string;
   reference: string | null;
   note: string | null;
@@ -507,6 +521,11 @@ export interface PublicInvoiceBusinessData {
   website?: string | null;
   bankName?: string | null;
   bic?: string | null;
+  eurPaymentAccountHolder?: string | null;
+  eurPaymentIban?: string | null;
+  eurPaymentBic?: string | null;
+  revolutLink?: string | null;
+  revolutTag?: string | null;
 }
 
 export interface PublicInvoiceDetails {
@@ -532,10 +551,28 @@ export interface PublicInvoiceDetails {
   cardPaymentAvailable: boolean;
   paidAmount: number;
   amountDue: number;
+  accountingCurrency?: "CHF";
+  accountingExchangeRate?: number | null;
+  accountingTotalAmount?: number | null;
   approximateConversions?: Array<{
     currency: "EUR" | "USD";
     amount: number;
     rate: number;
   }>;
   qrBill: SwissQRBillPayloadData | null;
+  sepaPayment?: {
+    payload: string;
+    accountHolder: string;
+    iban: string;
+    bic: string | null;
+    amount: number;
+    reference: string;
+    qrRects: Array<{
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      fill: string;
+    }>;
+  } | null;
 }

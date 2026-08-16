@@ -15,6 +15,12 @@ function getMonthRange(today: Date): { startOfMonth: Date; startOfNextMonth: Dat
 const SETTLED_PAYMENT_STATUSES = ["manual_paid", "paid", "succeeded"];
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
+function getPaymentReportingAmount(payment: { amount: number; accountingAmount: number | null }): number {
+  return typeof payment.accountingAmount === "number" && Number.isFinite(payment.accountingAmount)
+    ? payment.accountingAmount
+    : payment.amount;
+}
+
 export async function GET(request: Request) {
   try {
     const user = await getAuthenticatedUser(request);
@@ -26,9 +32,9 @@ export async function GET(request: Request) {
     const { startOfMonth, startOfNextMonth } = getMonthRange(now);
 
     const [
-      revenueThisMonthAggregate,
+      revenueThisMonthRows,
       expensesThisMonthAggregate,
-      totalRevenueAggregate,
+      totalRevenueRows,
       totalExpensesAggregate,
       openInvoiceRows,
       openInvoices,
@@ -40,7 +46,7 @@ export async function GET(request: Request) {
       clientCount,
       invoiceCount,
     ] = await prisma.$transaction([
-      prisma.payment.aggregate({
+      prisma.payment.findMany({
         where: {
           invoice: {
             businessId: business.id,
@@ -53,7 +59,10 @@ export async function GET(request: Request) {
             lt: startOfNextMonth,
           },
         },
-        _sum: { amount: true },
+        select: {
+          amount: true,
+          accountingAmount: true,
+        },
       }),
       prisma.expense.aggregate({
         where: {
@@ -65,7 +74,7 @@ export async function GET(request: Request) {
         },
         _sum: { amount: true },
       }),
-      prisma.payment.aggregate({
+      prisma.payment.findMany({
         where: {
           invoice: {
             businessId: business.id,
@@ -74,7 +83,10 @@ export async function GET(request: Request) {
             in: SETTLED_PAYMENT_STATUSES,
           },
         },
-        _sum: { amount: true },
+        select: {
+          amount: true,
+          accountingAmount: true,
+        },
       }),
       prisma.expense.aggregate({
         where: {
@@ -92,9 +104,11 @@ export async function GET(request: Request) {
         select: {
           status: true,
           totalAmount: true,
+          accountingTotalAmount: true,
           payments: {
             select: {
               amount: true,
+              accountingAmount: true,
               status: true,
             },
           },
@@ -166,6 +180,7 @@ export async function GET(request: Request) {
         invoiceNumber: true,
         issueDate: true,
         totalAmount: true,
+        accountingTotalAmount: true,
         status: true,
         currency: true,
         client: {
@@ -182,9 +197,9 @@ export async function GET(request: Request) {
       id: invoice.id,
       invoiceNumber: invoice.invoiceNumber,
       issueDate: invoice.issueDate,
-      totalAmount: invoice.totalAmount,
+      totalAmount: invoice.accountingTotalAmount ?? invoice.totalAmount,
       status: invoice.status,
-      currency: invoice.currency,
+      currency: "CHF",
       clientName:
         invoice.client.companyName?.trim() ||
         invoice.client.contactName?.trim() ||
@@ -197,17 +212,25 @@ export async function GET(request: Request) {
     const overdueAmount = openInvoiceRows
       .filter((invoice) => invoice.status === "overdue")
       .reduce((sum, invoice) => sum + getOutstandingInvoiceAmount(invoice), 0);
+    const revenueThisMonth = revenueThisMonthRows.reduce(
+      (sum, payment) => sum + getPaymentReportingAmount(payment),
+      0
+    );
+    const totalRevenue = totalRevenueRows.reduce(
+      (sum, payment) => sum + getPaymentReportingAmount(payment),
+      0
+    );
+    const expensesThisMonth = expensesThisMonthAggregate._sum.amount ?? 0;
+    const totalExpenses = totalExpensesAggregate._sum.amount ?? 0;
 
     return NextResponse.json({
-      currency: business.currency,
-      revenueThisMonth: revenueThisMonthAggregate._sum.amount ?? 0,
-      expensesThisMonth: expensesThisMonthAggregate._sum.amount ?? 0,
-      netProfitThisMonth:
-        (revenueThisMonthAggregate._sum.amount ?? 0) - (expensesThisMonthAggregate._sum.amount ?? 0),
-      totalRevenue: totalRevenueAggregate._sum.amount ?? 0,
-      totalExpenses: totalExpensesAggregate._sum.amount ?? 0,
-      totalProfit:
-        (totalRevenueAggregate._sum.amount ?? 0) - (totalExpensesAggregate._sum.amount ?? 0),
+      currency: "CHF",
+      revenueThisMonth,
+      expensesThisMonth,
+      netProfitThisMonth: revenueThisMonth - expensesThisMonth,
+      totalRevenue,
+      totalExpenses,
+      totalProfit: totalRevenue - totalExpenses,
       prospectRevenue,
       overdueAmount,
       openInvoices,

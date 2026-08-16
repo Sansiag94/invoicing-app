@@ -9,6 +9,7 @@ import {
   getSettledPaymentAmount,
   isInvoiceFullySettled,
 } from "@/lib/payments";
+import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates";
 
 type RecordPaymentBody = {
   amount?: unknown;
@@ -110,6 +111,15 @@ export async function POST(
       return apiError(`Payment cannot be greater than the remaining amount (${invoice.currency} ${amountDue.toFixed(2)}).`, 400);
     }
 
+    let accountingExchangeRate = invoice.accountingExchangeRate;
+    if (!accountingExchangeRate || !Number.isFinite(accountingExchangeRate)) {
+      const accountingConversion = await getChfAccountingConversion(invoice.currency);
+      if (!accountingConversion) {
+        return apiError("Could not load the CHF exchange rate for this payment currency. Please try again.", 503);
+      }
+      accountingExchangeRate = accountingConversion.rate;
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
       await tx.payment.create({
         data: {
@@ -117,6 +127,9 @@ export async function POST(
           provider,
           amount,
           currency: invoice.currency,
+          accountingCurrency: "CHF",
+          accountingExchangeRate,
+          accountingAmount: convertWithRate(amount, accountingExchangeRate),
           status: "manual_paid",
           reference: "manual-payment",
           note,

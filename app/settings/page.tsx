@@ -117,6 +117,11 @@ export default function SettingsPage() {
   const [defaultInvoiceMessage, setDefaultInvoiceMessage] = useState(initialBusiness?.defaultInvoiceMessage ?? "");
   const [defaultInvoiceAttachmentUrl, setDefaultInvoiceAttachmentUrl] = useState(initialBusiness?.defaultInvoiceAttachmentUrl ?? "");
   const [defaultInvoiceAttachmentName, setDefaultInvoiceAttachmentName] = useState(initialBusiness?.defaultInvoiceAttachmentName ?? "");
+  const [eurPaymentAccountHolder, setEurPaymentAccountHolder] = useState(initialBusiness?.eurPaymentAccountHolder ?? "");
+  const [eurPaymentIban, setEurPaymentIban] = useState(initialBusiness?.eurPaymentIban ?? "");
+  const [eurPaymentBic, setEurPaymentBic] = useState(initialBusiness?.eurPaymentBic ?? "");
+  const [revolutLink, setRevolutLink] = useState(initialBusiness?.revolutLink ?? "");
+  const [revolutTag, setRevolutTag] = useState(initialBusiness?.revolutTag ?? "");
   const [usesPlatformStripe, setUsesPlatformStripe] = useState(Boolean(initialBusiness?.usesPlatformStripe));
   const [stripeAccountId, setStripeAccountId] = useState<string | null>(initialBusiness?.stripeAccountId ?? null);
   const [stripeChargesEnabled, setStripeChargesEnabled] = useState(Boolean(initialBusiness?.stripeChargesEnabled));
@@ -243,6 +248,11 @@ export default function SettingsPage() {
           defaultInvoiceMessage,
           defaultInvoiceAttachmentUrl,
           defaultInvoiceAttachmentName,
+          eurPaymentAccountHolder,
+          eurPaymentIban,
+          eurPaymentBic,
+          revolutLink,
+          revolutTag,
           usesPlatformStripe,
           stripeAccountId,
           stripeChargesEnabled,
@@ -357,6 +367,24 @@ export default function SettingsPage() {
       return null;
     }
 
+    if (eurPaymentIban.trim() && !isValidIban(eurPaymentIban.trim())) {
+      toast({
+        title: "Invalid EUR payment IBAN",
+        description: "Enter a valid EUR/SEPA IBAN or leave the field blank.",
+        variant: "error",
+      });
+      return null;
+    }
+
+    if (eurPaymentBic.trim() && !isValidBic(eurPaymentBic.trim())) {
+      toast({
+        title: "Invalid EUR payment BIC",
+        description: "Enter a valid BIC / SWIFT code for EUR payments or leave it blank.",
+        variant: "error",
+      });
+      return null;
+    }
+
     if (!Number.isInteger(Number(nextOfficialInvoiceSequence)) || Number(nextOfficialInvoiceSequence) <= 0) {
       toast({
         title: "Invalid next invoice number",
@@ -431,6 +459,11 @@ export default function SettingsPage() {
       defaultInvoiceMessage,
       defaultInvoiceAttachmentUrl,
       defaultInvoiceAttachmentName,
+      eurPaymentAccountHolder,
+      eurPaymentIban,
+      eurPaymentBic,
+      revolutLink,
+      revolutTag,
       nextOfficialInvoiceSequence: Number(nextOfficialInvoiceSequence),
       logoUrl: options?.logoUrlOverride ?? logoUrl,
     };
@@ -483,6 +516,11 @@ export default function SettingsPage() {
     setDefaultInvoiceMessage(updatedBusiness.defaultInvoiceMessage || "");
     setDefaultInvoiceAttachmentUrl(updatedBusiness.defaultInvoiceAttachmentUrl || "");
     setDefaultInvoiceAttachmentName(updatedBusiness.defaultInvoiceAttachmentName || "");
+    setEurPaymentAccountHolder(updatedBusiness.eurPaymentAccountHolder || "");
+    setEurPaymentIban(updatedBusiness.eurPaymentIban || "");
+    setEurPaymentBic(updatedBusiness.eurPaymentBic || "");
+    setRevolutLink(updatedBusiness.revolutLink || "");
+    setRevolutTag(updatedBusiness.revolutTag || "");
     setUsesPlatformStripe(Boolean(updatedBusiness.usesPlatformStripe));
     setStripeAccountId(updatedBusiness.stripeAccountId || null);
     setStripeChargesEnabled(Boolean(updatedBusiness.stripeChargesEnabled));
@@ -875,6 +913,11 @@ export default function SettingsPage() {
           setDefaultInvoiceMessage(data?.defaultInvoiceMessage || "");
           setDefaultInvoiceAttachmentUrl(data?.defaultInvoiceAttachmentUrl || "");
           setDefaultInvoiceAttachmentName(data?.defaultInvoiceAttachmentName || "");
+          setEurPaymentAccountHolder(data?.eurPaymentAccountHolder || "");
+          setEurPaymentIban(data?.eurPaymentIban || "");
+          setEurPaymentBic(data?.eurPaymentBic || "");
+          setRevolutLink(data?.revolutLink || "");
+          setRevolutTag(data?.revolutTag || "");
           setUsesPlatformStripe(Boolean(data?.usesPlatformStripe));
           setStripeAccountId(data?.stripeAccountId || null);
           setStripeChargesEnabled(Boolean(data?.stripeChargesEnabled));
@@ -1418,6 +1461,75 @@ export default function SettingsPage() {
                 <Button onClick={handleSave} disabled={isSaving || isUploadingLogo} className="w-full sm:w-auto">
                   <Save className="h-4 w-4" />
                   {isSaving ? "Saving..." : "Save payment settings"}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>EUR / SEPA payments</CardTitle>
+              <p className="text-sm text-slate-500">
+                Used only for clients set to receive EUR invoices. The invoice prints these details and a European bank-transfer QR code.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="eurPaymentAccountHolder">Account holder</Label>
+                  <Input
+                    id="eurPaymentAccountHolder"
+                    value={eurPaymentAccountHolder}
+                    onChange={(event) => setEurPaymentAccountHolder(event.target.value)}
+                    placeholder={ownerName || name || "Account holder"}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="eurPaymentIban">EUR IBAN</Label>
+                  <Input
+                    id="eurPaymentIban"
+                    value={eurPaymentIban}
+                    onChange={(event) => setEurPaymentIban(event.target.value)}
+                    placeholder="LT00 0000 0000 0000 0000"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="eurPaymentBic">BIC / SWIFT</Label>
+                  <Input
+                    id="eurPaymentBic"
+                    value={eurPaymentBic}
+                    onChange={(event) => setEurPaymentBic(event.target.value)}
+                    placeholder="REVOLT21XXX"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="revolutTag">Revolut tag</Label>
+                  <Input
+                    id="revolutTag"
+                    value={revolutTag}
+                    onChange={(event) => setRevolutTag(event.target.value)}
+                    placeholder="@yourname"
+                  />
+                </div>
+                <div className="space-y-2 md:col-span-2">
+                  <Label htmlFor="revolutLink">Revolut link</Label>
+                  <Input
+                    id="revolutLink"
+                    value={revolutLink}
+                    onChange={(event) => setRevolutLink(event.target.value)}
+                    placeholder="https://revolut.me/yourname"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+                EUR invoices stay official in EUR, while Analytics stores their CHF equivalent for reporting.
+              </div>
+
+              <div className="flex justify-end">
+                <Button onClick={handleSave} disabled={isSaving || isUploadingLogo} className="w-full sm:w-auto">
+                  <Save className="h-4 w-4" />
+                  {isSaving ? "Saving..." : "Save EUR payment details"}
                 </Button>
               </div>
             </CardContent>

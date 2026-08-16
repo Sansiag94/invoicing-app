@@ -7,6 +7,7 @@ import { getInvoiceAmountDue } from "@/lib/invoiceStatus";
 import { generateSwissQRCodeRects, getSwissQRBillMetadata, type SwissQRBillMetadata } from "@/lib/qrbill";
 import { getInvoiceSenderName, normalizeInvoiceSenderType } from "@/lib/business";
 import { isSwissCountry } from "@/lib/countries";
+import { buildSepaPaymentPayload } from "@/lib/sepaQr";
 import {
   buildDefaultInvoiceMessage,
   buildInvoiceAdditionalInformation,
@@ -546,6 +547,56 @@ const styles = StyleSheet.create({
     fontSize: 8,
     color: "#b91c1c",
   },
+  sepaPaymentPanel: {
+    height: QR_BILL_HEIGHT,
+    paddingTop: mm(7),
+    paddingLeft: PAGE_SIDE_MARGIN,
+    paddingRight: PAGE_SIDE_MARGIN,
+  },
+  sepaPaymentRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  sepaQrColumn: {
+    width: mm(48),
+    marginRight: mm(8),
+  },
+  sepaQrBox: {
+    width: mm(42),
+    height: mm(42),
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  sepaDetailsColumn: {
+    flexGrow: 1,
+    width: mm(110),
+  },
+  sepaDetailGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+  sepaDetailItem: {
+    width: "50%",
+    marginBottom: mm(3),
+    paddingRight: mm(5),
+  },
+  sepaDetailLabel: {
+    fontSize: 7,
+    fontWeight: "bold",
+    color: "#6b7280",
+    marginBottom: mm(0.8),
+  },
+  sepaDetailValue: {
+    fontSize: 9.5,
+    lineHeight: 1.25,
+    color: "#111827",
+  },
+  sepaNote: {
+    marginTop: mm(1),
+    fontSize: 8.2,
+    lineHeight: 1.3,
+    color: "#374151",
+  },
   fixedSellerBlock: {
     position: "absolute",
     left: PAGE_SIDE_MARGIN,
@@ -819,18 +870,30 @@ const InvoiceDocument = ({
   const amountDue = getInvoiceAmountDue(invoice.status, totalAmountDue);
   const paidAmount = invoice.status === "paid" ? totalAmountDue : 0;
   const canCollectPayment = amountDue > 0 && invoice.status !== "cancelled";
-  const shouldRenderQRSection =
-    canCollectPayment && isSwissCountry(invoice.client.country) && (invoice.currency === "CHF" || invoice.currency === "EUR");
-  const canGenerateQRCode =
-    shouldRenderQRSection &&
-    typeof invoice.business.iban === "string" &&
-    invoice.business.iban.trim().length > 0;
-
   const senderName = getInvoiceSenderName({
     ...invoice.business,
     ownerName: senderPreferences?.ownerName ?? invoice.business.ownerName ?? null,
     invoiceSenderType: senderPreferences?.invoiceSenderType ?? invoice.business.invoiceSenderType ?? "company",
   });
+  const sepaPayment =
+    invoice.currency === "EUR"
+      ? buildSepaPaymentPayload({
+          accountHolder: invoice.business.eurPaymentAccountHolder || senderName,
+          iban: invoice.business.eurPaymentIban,
+          bic: invoice.business.eurPaymentBic,
+          amount: amountDue,
+          reference: invoice.reference || invoice.invoiceNumber,
+          message: `Invoice ${invoice.invoiceNumber}`,
+        })
+      : null;
+  const shouldRenderSwissQRSection =
+    canCollectPayment && invoice.currency === "CHF" && isSwissCountry(invoice.client.country);
+  const shouldRenderSepaPaymentSection = canCollectPayment && Boolean(sepaPayment);
+  const shouldRenderQRSection = shouldRenderSwissQRSection || shouldRenderSepaPaymentSection;
+  const canGenerateQRCode =
+    shouldRenderSwissQRSection &&
+    typeof invoice.business.iban === "string" &&
+    invoice.business.iban.trim().length > 0;
   const senderType = normalizeInvoiceSenderType(
     senderPreferences?.invoiceSenderType ?? invoice.business.invoiceSenderType ?? "company"
   );
@@ -1050,6 +1113,69 @@ const InvoiceDocument = ({
       ) : null}
     </>
   );
+  const renderSepaPaymentSection = (keyPrefix: string) => {
+    if (!sepaPayment) {
+      return null;
+    }
+
+    const detailRows = [
+      { label: strings.amount, value: `${invoice.currency} ${formatInvoiceMoney(amountDue, invoiceLanguage)}` },
+      { label: strings.accountPayableTo, value: sepaPayment.accountHolder },
+      { label: strings.iban, value: formatIban(sepaPayment.iban) },
+      sepaPayment.bic ? { label: "BIC / SWIFT", value: sepaPayment.bic } : null,
+      sepaPayment.reference ? { label: strings.referenceMessage, value: sepaPayment.reference } : null,
+      invoice.business.revolutLink ? { label: "Revolut", value: invoice.business.revolutLink } : null,
+      invoice.business.revolutTag ? { label: "Revolut tag", value: invoice.business.revolutTag } : null,
+    ].filter((row): row is { label: string; value: string } => Boolean(row?.value));
+
+    return (
+      <View style={[styles.qrBillSection, styles.qrBillSectionFlushBottom]} wrap={false}>
+        <View style={styles.cutLineWrap}>
+          <View style={styles.cutLine} />
+        </View>
+
+        <View style={styles.sepaPaymentPanel}>
+          <Text style={styles.qrTitle}>EUR payment details</Text>
+          <View style={styles.sepaPaymentRow}>
+            <View style={styles.sepaQrColumn}>
+              <View style={styles.sepaQrBox}>
+                {sepaPayment.qrRects.length > 0 ? (
+                  <Svg width={119} height={119} viewBox="0 0 46 46">
+                    {sepaPayment.qrRects.map((rect, index) => (
+                      <Rect
+                        key={`${keyPrefix}-sepa-qr-${index}`}
+                        x={rect.x}
+                        y={rect.y}
+                        width={rect.width}
+                        height={rect.height}
+                        fill={rect.fill}
+                      />
+                    ))}
+                  </Svg>
+                ) : (
+                  <Text style={styles.qrFallback}>{strings.qrCodeUnavailable}</Text>
+                )}
+              </View>
+            </View>
+
+            <View style={styles.sepaDetailsColumn}>
+              <View style={styles.sepaDetailGrid}>
+                {detailRows.map((row) => (
+                  <View key={`${keyPrefix}-${row.label}`} style={styles.sepaDetailItem}>
+                    <Text style={styles.sepaDetailLabel}>{row.label}</Text>
+                    <Text style={styles.sepaDetailValue}>{row.value}</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.sepaNote}>
+                Scan with a European banking app or pay using the transfer details above.
+              </Text>
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  };
 
   return (
     <Document title={pdfTitle}>
@@ -1156,7 +1282,10 @@ const InvoiceDocument = ({
             </View>
 
             {isQrPage ? (
-              <View style={[styles.qrBillSection, styles.qrBillSectionFlushBottom]} wrap={false}>
+              shouldRenderSepaPaymentSection ? (
+                renderSepaPaymentSection(`invoice-page-${pageIndex}`)
+              ) : (
+                <View style={[styles.qrBillSection, styles.qrBillSectionFlushBottom]} wrap={false}>
                 <View style={styles.cutLineWrap}>
                   <View style={styles.cutLine} />
                 </View>
@@ -1262,7 +1391,8 @@ const InvoiceDocument = ({
                     </View>
                   </View>
                 </View>
-              </View>
+                </View>
+              )
             ) : null}
           </Page>
         );
@@ -1276,6 +1406,12 @@ const InvoiceDocument = ({
         </Page>
       ) : null}
       {standaloneQrPage ? (
+        shouldRenderSepaPaymentSection ? (
+          <Page size="A4" style={styles.page} wrap={false}>
+            <View style={styles.pageBody} wrap={false} />
+            {renderSepaPaymentSection("standalone-sepa")}
+          </Page>
+        ) : (
         <Page size="A4" style={styles.page} wrap={false}>
           <View style={styles.pageBody} wrap={false} />
           <View style={[styles.qrBillSection, styles.qrBillSectionFlushBottom]} wrap={false}>
@@ -1386,6 +1522,7 @@ const InvoiceDocument = ({
             </View>
           </View>
         </Page>
+        )
       ) : null}
     </Document>
   );

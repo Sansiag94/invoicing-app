@@ -10,6 +10,7 @@ import {
   normalizeDiscountValue,
 } from "@/lib/invoice";
 import { listInvoiceEvents, logInvoiceEvent } from "@/lib/invoiceActivity";
+import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates";
 import { getInvoiceVatConfigurationError } from "@/lib/vat";
 
 type UpdateLineItemInput = {
@@ -168,6 +169,7 @@ export async function PATCH(
         paymentNote: true,
         discountType: true,
         discountValue: true,
+        currency: true,
         lineItems: {
           select: { id: true },
         },
@@ -305,6 +307,11 @@ export async function PATCH(
     const subtotal = computedTotals.subtotal;
     const taxAmount = computedTotals.taxAmount;
     const totalAmount = computedTotals.totalAmount;
+    const accountingConversion = await getChfAccountingConversion(existingInvoice.currency);
+
+    if (!accountingConversion) {
+      return apiError("Could not load the CHF exchange rate for this invoice currency. Please try again.", 503);
+    }
 
     const updatedInvoice = await prisma.$transaction(async (tx) => {
       await tx.invoice.update({
@@ -321,6 +328,11 @@ export async function PATCH(
           subtotal,
           taxAmount,
           totalAmount,
+          accountingCurrency: "CHF",
+          accountingExchangeRate: accountingConversion.rate,
+          accountingSubtotal: convertWithRate(subtotal, accountingConversion.rate),
+          accountingTaxAmount: convertWithRate(taxAmount, accountingConversion.rate),
+          accountingTotalAmount: convertWithRate(totalAmount, accountingConversion.rate),
         },
       });
 

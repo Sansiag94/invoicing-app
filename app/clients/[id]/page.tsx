@@ -103,6 +103,7 @@ export default function ClientDetailPage() {
   const [city, setCity] = useState("");
   const [country, setCountry] = useState("");
   const [language, setLanguage] = useState(DEFAULT_INVOICE_LANGUAGE);
+  const [preferredInvoiceCurrency, setPreferredInvoiceCurrency] = useState<"CHF" | "EUR">("CHF");
   const [vatNumber, setVatNumber] = useState("");
   const [defaultInvoiceMessage, setDefaultInvoiceMessage] = useState("");
 
@@ -140,6 +141,7 @@ export default function ClientDetailPage() {
             setCity(safeClient.city ?? parsedAddress.city ?? "");
             setCountry(safeClient.country ?? "");
             setLanguage(safeClient.language ?? DEFAULT_INVOICE_LANGUAGE);
+            setPreferredInvoiceCurrency(safeClient.preferredInvoiceCurrency === "EUR" ? "EUR" : "CHF");
             setVatNumber(safeClient.vatNumber ?? "");
             setDefaultInvoiceMessage(safeClient.defaultInvoiceMessage ?? "");
           }
@@ -249,6 +251,7 @@ export default function ClientDetailPage() {
           city,
           country,
           language,
+          preferredInvoiceCurrency,
           vatNumber,
           defaultInvoiceMessage,
         }),
@@ -295,6 +298,7 @@ export default function ClientDetailPage() {
     setCity(client.city ?? parsedAddress.city ?? "");
     setCountry(client.country ?? "");
     setLanguage(client.language ?? DEFAULT_INVOICE_LANGUAGE);
+    setPreferredInvoiceCurrency(client.preferredInvoiceCurrency === "EUR" ? "EUR" : "CHF");
     setVatNumber(client.vatNumber ?? "");
     setDefaultInvoiceMessage(client.defaultInvoiceMessage ?? "");
   }
@@ -723,6 +727,12 @@ export default function ClientDetailPage() {
               <p className="text-xs uppercase tracking-wide text-slate-500">Invoice Language</p>
               <p className="font-medium text-slate-900">{getInvoiceLanguageLabel(client.language)}</p>
             </div>
+            <div>
+              <p className="text-xs uppercase tracking-wide text-slate-500">Invoice Currency</p>
+              <p className="font-medium text-slate-900">
+                {client.preferredInvoiceCurrency === "EUR" ? "EUR - international invoices" : "CHF - Swiss invoices"}
+              </p>
+            </div>
             <div className="md:col-span-2">
               <p className="text-xs uppercase tracking-wide text-slate-500">Address</p>
               <p className="font-medium text-slate-900">
@@ -832,6 +842,18 @@ export default function ClientDetailPage() {
                     </option>
                   ))}
                 </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="preferredInvoiceCurrency">Invoice Currency</Label>
+                <Select
+                  id="preferredInvoiceCurrency"
+                  value={preferredInvoiceCurrency}
+                  onChange={(event) => setPreferredInvoiceCurrency(event.target.value as "CHF" | "EUR")}
+                >
+                  <option value="CHF">CHF - Swiss invoices</option>
+                  <option value="EUR">EUR - International client</option>
+                </Select>
+                <p className="text-xs text-slate-500">EUR clients use your saved EUR/SEPA payment details.</p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="street">Street</Label>

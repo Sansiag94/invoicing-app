@@ -94,6 +94,7 @@ function ClientsPageContent() {
   const [city, setCity] = useState("");
   const [country, setCountry] = useState("");
   const [language, setLanguage] = useState(DEFAULT_INVOICE_LANGUAGE);
+  const [preferredInvoiceCurrency, setPreferredInvoiceCurrency] = useState<"CHF" | "EUR">("CHF");
   const [vatNumber, setVatNumber] = useState("");
   const [isCreateFormOpen, setIsCreateFormOpen] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -198,6 +199,7 @@ function ClientsPageContent() {
           city,
           country,
           language,
+          preferredInvoiceCurrency,
           vatNumber,
         }),
       });
@@ -222,6 +224,7 @@ function ClientsPageContent() {
       setCity("");
       setCountry("");
       setLanguage(DEFAULT_INVOICE_LANGUAGE);
+      setPreferredInvoiceCurrency("CHF");
       setVatNumber("");
       setIsCreateFormOpen(false);
       setSuccessMessage("Client created successfully.");
@@ -472,6 +475,18 @@ function ClientsPageContent() {
                   ))}
                 </Select>
                 <p className="text-xs text-slate-500">This controls the language used on invoice PDFs and client-facing invoice pages.</p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="preferredInvoiceCurrency">Invoice Currency</Label>
+                <Select
+                  id="preferredInvoiceCurrency"
+                  value={preferredInvoiceCurrency}
+                  onChange={(event) => setPreferredInvoiceCurrency(event.target.value as "CHF" | "EUR")}
+                >
+                  <option value="CHF">CHF - Swiss invoices</option>
+                  <option value="EUR">EUR - International client</option>
+                </Select>
+                <p className="text-xs text-slate-500">EUR clients receive EUR invoices with SEPA/Revolut payment details when configured.</p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="vatNumber">VAT Number</Label>

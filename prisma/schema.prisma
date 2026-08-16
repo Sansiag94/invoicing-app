@@ -60,6 +60,11 @@ model Business {
   defaultInvoiceMessage String?
   defaultInvoiceAttachmentUrl String?
   defaultInvoiceAttachmentName String?
+  eurPaymentAccountHolder String?
+  eurPaymentIban String?
+  eurPaymentBic String?
+  revolutLink String?
+  revolutTag String?
   invoicePrefix  String
   invoiceCounter Int       @default(0)
   closedAt       DateTime?
@@ -90,6 +95,7 @@ model Client {
   language    String    @default("en")
   vatNumber   String?
   defaultInvoiceMessage String?
+  preferredInvoiceCurrency String @default("CHF")
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   invoices    Invoice[] @relation("ClientInvoices")
@@ -110,6 +116,11 @@ model Invoice {
   issueDate     DateTime
   dueDate       DateTime
   currency      String
+  accountingCurrency String @default("CHF")
+  accountingExchangeRate Float?
+  accountingSubtotal Float?
+  accountingTaxAmount Float?
+  accountingTotalAmount Float?
   subtotal      Float
   taxAmount     Float
   totalAmount   Float
@@ -178,6 +189,9 @@ model Payment {
   provider  PaymentProvider
   amount    Float
   currency  String
+  accountingCurrency String @default("CHF")
+  accountingExchangeRate Float?
+  accountingAmount Float?
   status    String
   reference String?
   note      String?

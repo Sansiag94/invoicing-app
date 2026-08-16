@@ -10,6 +10,7 @@ import {
 } from "@/lib/invoice";
 import { logInvoiceEvent } from "@/lib/invoiceActivity";
 import { getInvoiceVatConfigurationError } from "@/lib/vat";
+import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates";
 
 function addDays(date: Date, days: number): Date {
   const next = new Date(date);
@@ -81,6 +82,10 @@ export async function POST(
     }
 
     const totals = calculateInvoiceTotals(duplicatedLineItems, sourceInvoice);
+    const accountingConversion = await getChfAccountingConversion(sourceInvoice.currency);
+    if (!accountingConversion) {
+      return apiError("Could not load the CHF exchange rate for this invoice currency. Please try again.", 503);
+    }
 
     const duplicatedInvoice = await prisma.$transaction(async (tx) => {
       return tx.invoice.create({
@@ -97,6 +102,11 @@ export async function POST(
           subtotal: totals.subtotal,
           taxAmount: totals.taxAmount,
           totalAmount: totals.totalAmount,
+          accountingCurrency: "CHF",
+          accountingExchangeRate: accountingConversion.rate,
+          accountingSubtotal: convertWithRate(totals.subtotal, accountingConversion.rate),
+          accountingTaxAmount: convertWithRate(totals.taxAmount, accountingConversion.rate),
+          accountingTotalAmount: convertWithRate(totals.totalAmount, accountingConversion.rate),
           discountType: sourceInvoice.discountType,
           discountValue: sourceInvoice.discountValue,
           notes: sourceInvoice.notes,

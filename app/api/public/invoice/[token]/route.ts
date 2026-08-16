@@ -6,6 +6,7 @@ import { generateSwissQRCodeRects, generateSwissQRPayload, getSwissQRBillMetadat
 import { getBusinessSenderPreferences, getInvoiceSenderName } from "@/lib/business";
 import { isSwissCountry } from "@/lib/countries";
 import { getApproximateCurrencyConversions } from "@/lib/exchangeRates";
+import { buildSepaPaymentPayload } from "@/lib/sepaQr";
 import { hasRecentInvoiceEvent, logInvoiceEvent } from "@/lib/invoiceActivity";
 import { getOutstandingInvoiceAmount, getSettledPaymentAmount } from "@/lib/payments";
 import {
@@ -86,6 +87,11 @@ export async function GET(
             iban: true,
             ownerName: true,
             invoiceSenderType: true,
+            eurPaymentAccountHolder: true,
+            eurPaymentIban: true,
+            eurPaymentBic: true,
+            revolutLink: true,
+            revolutTag: true,
             user: {
               select: {
                 email: true,
@@ -152,7 +158,11 @@ export async function GET(
       qrRects: Array<{ x: number; y: number; width: number; height: number; fill: string }>;
     } | null = null;
 
-    if (invoice.business.iban?.trim() && isSwissCountry(invoice.client.country)) {
+    if (
+      invoice.currency === "CHF" &&
+      invoice.business.iban?.trim() &&
+      isSwissCountry(invoice.client.country)
+    ) {
       try {
         const metadata = getSwissQRBillMetadata(invoiceForQR, businessForQR);
         qrBill = {
@@ -168,7 +178,19 @@ export async function GET(
       }
     }
 
-    const approximateConversions = isSwissCountry(invoice.client.country)
+    const sepaPayment =
+      invoice.currency === "EUR"
+        ? buildSepaPaymentPayload({
+            accountHolder: invoice.business.eurPaymentAccountHolder || senderName,
+            iban: invoice.business.eurPaymentIban,
+            bic: invoice.business.eurPaymentBic,
+            amount: amountDue,
+            reference: invoice.reference || invoice.invoiceNumber,
+            message: `Invoice ${invoice.invoiceNumber}`,
+          })
+        : null;
+
+    const approximateConversions = isSwissCountry(invoice.client.country) || invoice.currency !== "CHF"
       ? []
       : await getApproximateCurrencyConversions(amountDue, normalizeInvoiceCurrency(invoice.currency, "CHF"));
 
@@ -179,6 +201,9 @@ export async function GET(
       taxAmount: computedTotals.taxAmount,
       totalAmount: computedTotals.totalAmount,
       currency: normalizeInvoiceCurrency(invoice.currency, "CHF"),
+      accountingCurrency: invoice.accountingCurrency,
+      accountingExchangeRate: invoice.accountingExchangeRate,
+      accountingTotalAmount: invoice.accountingTotalAmount,
       paidAmount,
       amountDue,
       approximateConversions,
@@ -188,6 +213,7 @@ export async function GET(
         invoice.status !== "cancelled" &&
         isStripeCardPaymentAvailable(stripeStatus),
       qrBill,
+      sepaPayment,
     });
   } catch (error) {
     if (isRateLimitError(error)) {

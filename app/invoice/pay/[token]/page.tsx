@@ -207,14 +207,20 @@ export default function PublicInvoicePage() {
     }
   }, [token]);
   const paymentReference = invoice?.reference?.trim() || invoice?.invoiceNumber || "";
+  const shouldRenderSepaPaymentSection =
+    canCollectPayment && invoice?.currency === "EUR" && Boolean(invoice?.sepaPayment);
   const shouldRenderManualTransferSection =
     canCollectPayment &&
     !shouldRenderQRSection &&
     Boolean(
       onlinePaymentLink ||
-        invoice?.business.iban ||
-        invoice?.business.bic ||
-        invoice?.business.bankName
+        shouldRenderSepaPaymentSection ||
+        (invoice?.currency === "EUR"
+          ? invoice?.business.eurPaymentIban ||
+            invoice?.business.eurPaymentBic ||
+            invoice?.business.revolutLink ||
+            invoice?.business.revolutTag
+          : invoice?.business.iban || invoice?.business.bic || invoice?.business.bankName)
     );
   const invoiceLanguage = normalizeInvoiceLanguage(invoice?.client.language);
   const strings = getInvoiceStrings(invoiceLanguage);
@@ -258,13 +264,29 @@ export default function PublicInvoicePage() {
     return <div className="mx-auto max-w-[210mm] p-8 text-slate-600">{strings.loadingInvoice}</div>;
   }
 
-  const bankTransferRows = [
-    { label: strings.accountHolder, value: senderName },
-    invoice.business.bankName ? { label: strings.bank, value: invoice.business.bankName } : null,
-    invoice.business.iban ? { label: strings.iban, value: formatIban(invoice.business.iban) } : null,
-    { label: strings.amount, value: `${invoice.currency} ${formatInvoiceMoney(invoiceAmountDue, invoiceLanguage)}` },
-    paymentReference ? { label: strings.referenceMessage, value: paymentReference } : null,
-  ].filter((row): row is { label: string; value: string } => Boolean(row?.value));
+  const bankTransferRows = (
+    invoice.currency === "EUR"
+      ? [
+          { label: strings.accountHolder, value: invoice.sepaPayment?.accountHolder || senderName },
+          invoice.sepaPayment?.iban || invoice.business.eurPaymentIban
+            ? { label: strings.iban, value: formatIban(invoice.sepaPayment?.iban || invoice.business.eurPaymentIban) }
+            : null,
+          invoice.sepaPayment?.bic || invoice.business.eurPaymentBic
+            ? { label: "BIC / SWIFT", value: invoice.sepaPayment?.bic || invoice.business.eurPaymentBic || "" }
+            : null,
+          { label: strings.amount, value: `${invoice.currency} ${formatInvoiceMoney(invoiceAmountDue, invoiceLanguage)}` },
+          paymentReference ? { label: strings.referenceMessage, value: paymentReference } : null,
+          invoice.business.revolutLink ? { label: "Revolut", value: invoice.business.revolutLink } : null,
+          invoice.business.revolutTag ? { label: "Revolut tag", value: invoice.business.revolutTag } : null,
+        ]
+      : [
+          { label: strings.accountHolder, value: senderName },
+          invoice.business.bankName ? { label: strings.bank, value: invoice.business.bankName } : null,
+          invoice.business.iban ? { label: strings.iban, value: formatIban(invoice.business.iban) } : null,
+          { label: strings.amount, value: `${invoice.currency} ${formatInvoiceMoney(invoiceAmountDue, invoiceLanguage)}` },
+          paymentReference ? { label: strings.referenceMessage, value: paymentReference } : null,
+        ]
+  ).filter((row): row is { label: string; value: string } => Boolean(row?.value));
   const paymentNoteLines = [
     invoice.status === "paid" ? strings.invoiceAlreadyPaid : invoice.paymentNote?.trim() || null,
   ].filter(Boolean);
@@ -814,7 +836,30 @@ export default function PublicInvoicePage() {
               ) : null}
 
               <div className="border border-slate-200 p-3">
-                <p className="mb-2 text-[12px] font-semibold text-slate-900">{strings.internationalBankTransfer}</p>
+                <p className="mb-2 text-[12px] font-semibold text-slate-900">
+                  {invoice.currency === "EUR" ? "EUR bank transfer" : strings.internationalBankTransfer}
+                </p>
+                {invoice.sepaPayment?.qrRects?.length ? (
+                  <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start">
+                    <div className="h-[38mm] w-[38mm] shrink-0 bg-white">
+                      <svg viewBox="0 0 46 46" className="h-full w-full">
+                        {invoice.sepaPayment.qrRects.map((rect, index) => (
+                          <rect
+                            key={`sepa-qr-cell-${index}`}
+                            x={rect.x}
+                            y={rect.y}
+                            width={rect.width}
+                            height={rect.height}
+                            fill={rect.fill}
+                          />
+                        ))}
+                      </svg>
+                    </div>
+                    <p className="text-[10px] leading-[1.45] text-slate-700">
+                      Scan the QR code with a European banking app, or use the details below.
+                    </p>
+                  </div>
+                ) : null}
                 <dl className="space-y-2 text-[10px] leading-[1.4] text-slate-700">
                   {bankTransferRows.map((row) => (
                     <div key={row.label} className="flex items-start justify-between gap-3">

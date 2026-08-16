@@ -21,6 +21,7 @@ import {
 } from "@/lib/invoice";
 import { getInvoiceVatConfigurationError } from "@/lib/vat";
 import { getOutstandingInvoiceAmount, getSettledPaymentAmount } from "@/lib/payments";
+import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates";
 
 type LineItemInput = {
   description: unknown;
@@ -261,6 +262,7 @@ export async function POST(request: Request) {
         companyName: true,
         contactName: true,
         email: true,
+        preferredInvoiceCurrency: true,
       },
     });
 
@@ -283,9 +285,14 @@ export async function POST(request: Request) {
 
     const fallbackBusinessCurrency = normalizeInvoiceCurrency(business.currency, "CHF");
     const selectedCurrency = normalizeInvoiceCurrency(
-      requestedCurrency ? requestedCurrency.toUpperCase() : fallbackBusinessCurrency,
+      requestedCurrency ? requestedCurrency.toUpperCase() : client.preferredInvoiceCurrency || fallbackBusinessCurrency,
       "CHF"
     );
+    const accountingConversion = await getChfAccountingConversion(selectedCurrency);
+
+    if (!accountingConversion) {
+      return apiError("Could not load the CHF exchange rate for this invoice currency. Please try again.", 503);
+    }
 
     const normalizedStatus = normalizeStatus(body.status);
     if (
@@ -313,6 +320,11 @@ export async function POST(request: Request) {
         subtotal,
         taxAmount,
         totalAmount,
+        accountingCurrency: "CHF",
+        accountingExchangeRate: accountingConversion.rate,
+        accountingSubtotal: convertWithRate(subtotal, accountingConversion.rate),
+        accountingTaxAmount: convertWithRate(taxAmount, accountingConversion.rate),
+        accountingTotalAmount: convertWithRate(totalAmount, accountingConversion.rate),
         discountType,
         discountValue,
         status: normalizedStatus,

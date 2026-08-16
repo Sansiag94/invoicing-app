@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { getAuthenticatedUser, isAuthenticationError } from "@/lib/auth";
 import { withStructuredAddress } from "@/lib/address";
 import { isSupportedCountry } from "@/lib/countries";
+import { isSupportedInvoiceCurrency, normalizeInvoiceCurrency } from "@/lib/invoice";
 import { isSupportedInvoiceLanguage, normalizeInvoiceLanguage } from "@/lib/invoiceLanguage";
 import { isValidEmail } from "@/lib/validation";
 
@@ -20,6 +21,7 @@ type CreateClientBody = {
   language?: unknown;
   vatNumber?: unknown;
   defaultInvoiceMessage?: unknown;
+  preferredInvoiceCurrency?: unknown;
 };
 
 function asString(value: unknown): string | null {
@@ -67,6 +69,7 @@ export async function POST(request: Request) {
     const language = asString(body.language);
     const vatNumber = asString(body.vatNumber);
     const defaultInvoiceMessage = asString(body.defaultInvoiceMessage);
+    const preferredInvoiceCurrencyCandidate = asString(body.preferredInvoiceCurrency);
     const structuredAddress = withStructuredAddress({
       address: asString(body.address),
       street: asString(body.street),
@@ -88,6 +91,13 @@ export async function POST(request: Request) {
 
     if (language && !isSupportedInvoiceLanguage(language)) {
       return apiError("Invalid invoice language", 400);
+    }
+
+    if (
+      preferredInvoiceCurrencyCandidate &&
+      !isSupportedInvoiceCurrency(preferredInvoiceCurrencyCandidate.toUpperCase())
+    ) {
+      return apiError("Invalid preferred invoice currency", 400);
     }
 
     if (!companyName && !contactName) {
@@ -118,6 +128,7 @@ export async function POST(request: Request) {
         language: normalizeInvoiceLanguage(language),
         vatNumber,
         defaultInvoiceMessage,
+        preferredInvoiceCurrency: normalizeInvoiceCurrency(preferredInvoiceCurrencyCandidate?.toUpperCase(), "CHF"),
       },
     });
 

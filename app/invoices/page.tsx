@@ -388,6 +388,7 @@ function InvoicePageContent() {
     () => clients.find((client) => client.id === clientId) ?? null,
     [clientId, clients]
   );
+  const invoiceCurrency: "CHF" | "EUR" = selectedClient?.preferredInvoiceCurrency === "EUR" ? "EUR" : businessCurrency;
   const activeFilterLabel = useMemo(() => {
     if (!statusFilter) return null;
     if (statusFilter === "paid") return "Paid";
@@ -680,8 +681,13 @@ function InvoicePageContent() {
   useEffect(() => {
     if (paymentNoteManuallyEdited) return;
 
+    if (invoiceCurrency === "EUR") {
+      setPaymentNote("");
+      return;
+    }
+
     setPaymentNote(buildInvoicePaymentNoteTemplate(selectedClient, acceptsTwintPayments, twintPhoneNumber));
-  }, [acceptsTwintPayments, paymentNoteManuallyEdited, selectedClient, twintPhoneNumber]);
+  }, [acceptsTwintPayments, invoiceCurrency, paymentNoteManuallyEdited, selectedClient, twintPhoneNumber]);
 
   useEffect(() => {
     if (vatRegistered) {
@@ -842,6 +848,7 @@ function InvoicePageContent() {
           notes,
           saveMessageAsClientDefault: Boolean(selectedClient && saveNotesAsClientDefault),
           paymentNote,
+          currency: invoiceCurrency,
           discountType,
           discountValue: discountType === "none" ? 0 : discountValue,
           lineItems: normalizedLineItems,
@@ -1816,6 +1823,11 @@ function InvoicePageContent() {
                         </option>
                       ))}
                     </Select>
+                    {selectedClient?.preferredInvoiceCurrency === "EUR" ? (
+                      <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+                        This client is set for EUR invoices. Amounts entered here will be shown in EUR.
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="space-y-2">
@@ -1948,7 +1960,7 @@ function InvoicePageContent() {
                               value={item.description}
                               placeholder="Description"
                               portfolioItems={portfolioItems}
-                              currency={businessCurrency}
+                              currency={invoiceCurrency}
                               onChange={(value) => updateLineItem(index, "description", value)}
                               onSelect={(portfolioItem) => applyPortfolioItemToLineItem(index, portfolioItem.id)}
                             />
@@ -2007,7 +2019,7 @@ function InvoicePageContent() {
                               >
                                 <option value="none">No discount</option>
                                 <option value="percentage">Percent %</option>
-                                <option value="fixed">Fixed {businessCurrency}</option>
+                                <option value="fixed">Fixed {invoiceCurrency}</option>
                               </Select>
                             </div>
                             <div className="space-y-2">
@@ -2121,7 +2133,7 @@ function InvoicePageContent() {
                             value={item.description}
                             placeholder="Description"
                             portfolioItems={portfolioItems}
-                            currency={businessCurrency}
+                            currency={invoiceCurrency}
                             onChange={(value) => updateLineItem(index, "description", value)}
                             onSelect={(portfolioItem) => applyPortfolioItemToLineItem(index, portfolioItem.id)}
                           />
@@ -2163,7 +2175,7 @@ function InvoicePageContent() {
                             >
                               <option value="none">None</option>
                               <option value="percentage">%</option>
-                              <option value="fixed">{businessCurrency}</option>
+                              <option value="fixed">{invoiceCurrency}</option>
                             </Select>
                             <Input
                               type="number"
@@ -2222,7 +2234,7 @@ function InvoicePageContent() {
                     >
                       <option value="none">No full-bill discount</option>
                       <option value="percentage">Percent %</option>
-                      <option value="fixed">Fixed {businessCurrency}</option>
+                      <option value="fixed">Fixed {invoiceCurrency}</option>
                     </Select>
                   </div>
                   <div className="space-y-2">
@@ -2252,7 +2264,7 @@ function InvoicePageContent() {
                 client={selectedClient}
                 issueDate={issueDate}
                 dueDate={dueDate}
-                currency={businessCurrency}
+                currency={invoiceCurrency}
                 subtotal={totals.subtotal}
                 taxAmount={totals.taxAmount}
                 totalAmount={totals.totalAmount}

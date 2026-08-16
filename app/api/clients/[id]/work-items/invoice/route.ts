@@ -14,6 +14,7 @@ import {
 import { logInvoiceEvent } from "@/lib/invoiceActivity";
 import prisma from "@/lib/prisma";
 import { getInvoiceVatConfigurationError } from "@/lib/vat";
+import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates";
 
 type CreateDraftFromWorkItemsBody = {
   itemIds?: unknown;
@@ -114,6 +115,7 @@ export async function POST(
         email: true,
         language: true,
         defaultInvoiceMessage: true,
+        preferredInvoiceCurrency: true,
       },
     });
 
@@ -169,10 +171,16 @@ export async function POST(
     }
 
     const computedTotals = calculateInvoiceTotals(lineItems);
+    const invoiceCurrency = normalizeInvoiceCurrency(client.preferredInvoiceCurrency || business.currency, "CHF");
+    const accountingConversion = await getChfAccountingConversion(invoiceCurrency);
+    if (!accountingConversion) {
+      return apiError("Could not load the CHF exchange rate for this invoice currency. Please try again.", 503);
+    }
+
     const senderName = getInvoiceSenderName(business);
     const notes = buildInvoiceNotesFromSettings(client, senderName, business.defaultInvoiceMessage);
     const paymentNote =
-      business.acceptsTwintPayments && business.twintPhoneNumber?.trim()
+      invoiceCurrency === "CHF" && business.acceptsTwintPayments && business.twintPhoneNumber?.trim()
         ? buildDefaultInvoicePaymentNote(
             client.language as "en" | "de" | "es" | "fr" | "it",
             business.twintPhoneNumber.trim()
@@ -192,8 +200,13 @@ export async function POST(
           subtotal: computedTotals.subtotal,
           taxAmount: computedTotals.taxAmount,
           totalAmount: computedTotals.totalAmount,
+          accountingCurrency: "CHF",
+          accountingExchangeRate: accountingConversion.rate,
+          accountingSubtotal: convertWithRate(computedTotals.subtotal, accountingConversion.rate),
+          accountingTaxAmount: convertWithRate(computedTotals.taxAmount, accountingConversion.rate),
+          accountingTotalAmount: convertWithRate(computedTotals.totalAmount, accountingConversion.rate),
           status: InvoiceStatus.draft,
-          currency: normalizeInvoiceCurrency(business.currency, "CHF"),
+          currency: invoiceCurrency,
           notes,
           paymentNote,
           publicToken: crypto.randomUUID(),

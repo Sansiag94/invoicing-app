@@ -40,6 +40,11 @@ type UpdateBusinessBody = {
   defaultInvoiceMessage?: unknown;
   defaultInvoiceAttachmentUrl?: unknown;
   defaultInvoiceAttachmentName?: unknown;
+  eurPaymentAccountHolder?: unknown;
+  eurPaymentIban?: unknown;
+  eurPaymentBic?: unknown;
+  revolutLink?: unknown;
+  revolutTag?: unknown;
 };
 
 function asString(value: unknown): string | null {
@@ -92,6 +97,11 @@ type SenderPreferencesRow = {
   defaultInvoiceMessage: string | null;
   defaultInvoiceAttachmentUrl: string | null;
   defaultInvoiceAttachmentName: string | null;
+  eurPaymentAccountHolder: string | null;
+  eurPaymentIban: string | null;
+  eurPaymentBic: string | null;
+  revolutLink: string | null;
+  revolutTag: string | null;
 };
 
 async function loadSenderPreferences(businessId: string) {
@@ -100,7 +110,8 @@ async function loadSenderPreferences(businessId: string) {
       SELECT "ownerName", "invoiceSenderType", "bic"
       ,"acceptsTwintPayments", "twintPhoneNumber", "supportAssistantEnabled",
       "replyToEmail", "defaultPaymentTermDays", "defaultInvoiceMessage",
-      "defaultInvoiceAttachmentUrl", "defaultInvoiceAttachmentName"
+      "defaultInvoiceAttachmentUrl", "defaultInvoiceAttachmentName",
+      "eurPaymentAccountHolder", "eurPaymentIban", "eurPaymentBic", "revolutLink", "revolutTag"
       FROM "Business"
       WHERE "uuid" = ${businessId}
       LIMIT 1
@@ -119,6 +130,11 @@ async function loadSenderPreferences(businessId: string) {
       defaultInvoiceMessage: row?.defaultInvoiceMessage ?? null,
       defaultInvoiceAttachmentUrl: row?.defaultInvoiceAttachmentUrl ?? null,
       defaultInvoiceAttachmentName: row?.defaultInvoiceAttachmentName ?? null,
+      eurPaymentAccountHolder: row?.eurPaymentAccountHolder ?? null,
+      eurPaymentIban: row?.eurPaymentIban ?? null,
+      eurPaymentBic: row?.eurPaymentBic ?? null,
+      revolutLink: row?.revolutLink ?? null,
+      revolutTag: row?.revolutTag ?? null,
     };
   } catch (error) {
     console.warn("Unable to load sender preferences (columns may not exist yet):", error);
@@ -134,6 +150,11 @@ async function loadSenderPreferences(businessId: string) {
       defaultInvoiceMessage: null,
       defaultInvoiceAttachmentUrl: null,
       defaultInvoiceAttachmentName: null,
+      eurPaymentAccountHolder: null,
+      eurPaymentIban: null,
+      eurPaymentBic: null,
+      revolutLink: null,
+      revolutTag: null,
     };
   }
 }
@@ -182,6 +203,11 @@ export async function PATCH(request: Request) {
     const normalizedEmail = asString(body.email);
     const normalizedIban = normalizeIban(asString(body.iban));
     const normalizedBic = normalizeBic(asString(body.bic));
+    const eurPaymentAccountHolder = asString(body.eurPaymentAccountHolder);
+    const normalizedEurPaymentIban = normalizeIban(asString(body.eurPaymentIban));
+    const normalizedEurPaymentBic = normalizeBic(asString(body.eurPaymentBic));
+    const revolutLink = asString(body.revolutLink);
+    const revolutTag = asString(body.revolutTag);
     const twintPhoneNumber = asString(body.twintPhoneNumber);
     const acceptsTwintPayments = Boolean(body.acceptsTwintPayments);
     const requestedNextOfficialInvoiceSequence =
@@ -216,6 +242,14 @@ export async function PATCH(request: Request) {
 
     if (normalizedBic && !isValidBic(normalizedBic)) {
       return apiError("Invalid BIC / SWIFT code", 400);
+    }
+
+    if (normalizedEurPaymentIban && !isValidIban(normalizedEurPaymentIban)) {
+      return apiError("Invalid EUR payment IBAN", 400);
+    }
+
+    if (normalizedEurPaymentBic && !isValidBic(normalizedEurPaymentBic)) {
+      return apiError("Invalid EUR payment BIC / SWIFT code", 400);
     }
 
     if (acceptsTwintPayments && !twintPhoneNumber) {
@@ -316,7 +350,12 @@ export async function PATCH(request: Request) {
           "defaultPaymentTermDays" = ${defaultPaymentTermDays},
           "defaultInvoiceMessage" = ${defaultInvoiceMessage},
           "defaultInvoiceAttachmentUrl" = ${defaultInvoiceAttachmentUrl},
-          "defaultInvoiceAttachmentName" = ${defaultInvoiceAttachmentName}
+          "defaultInvoiceAttachmentName" = ${defaultInvoiceAttachmentName},
+          "eurPaymentAccountHolder" = ${eurPaymentAccountHolder},
+          "eurPaymentIban" = ${normalizedEurPaymentIban},
+          "eurPaymentBic" = ${normalizedEurPaymentBic},
+          "revolutLink" = ${revolutLink},
+          "revolutTag" = ${revolutTag}
         WHERE "uuid" = ${business.id}
       `;
     } catch (error) {
