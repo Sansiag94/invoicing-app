@@ -323,15 +323,27 @@ export default function AnalyticsPage() {
 
   const maxMonthlyBilled = useMemo(() => Math.max(1, ...visibleSeries.map((entry) => entry.billed)), [visibleSeries]);
 
-  function exportAnalyticsCsv() {
-    if (!analytics) return;
+  function downloadCsvRows(rows: Array<Array<string | number | null | undefined>>, filename: string) {
+    const csv = rows.map((row) => row.map((cell) => `"${String(cell ?? "").replaceAll('"', '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
 
+  function buildAnalyticsReportRows() {
+    if (!analytics) return [];
     const isSingleMonthExport = visibleSeries.length <= 1;
     const averageIssuedInvoiceValue =
       analytics.monthProgress.issuedCount > 0 ? chartData.totals.billed / analytics.monthProgress.issuedCount : 0;
     const reserveTotal = heroData.incomeTaxEstimate + heroData.socialSecurityEstimate;
     const largestInvoice = analytics.largestInvoice;
-    const rows = [
+    return [
       ["Sierra Invoices Analytics Report"],
       ["Period", startDate, endDate],
       ["Currency", analytics.currency],
@@ -407,16 +419,58 @@ export default function AnalyticsPage() {
             entry.amount.toFixed(2),
           ])),
     ];
-    const csv = rows.map((row) => row.map((cell) => `"${String(cell ?? "").replaceAll('"', '""')}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `analytics-${startDate}-to-${endDate}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  }
+
+  function exportAnalyticsCsv() {
+    if (!analytics) return;
+    downloadCsvRows(buildAnalyticsReportRows(), `analytics-report-${startDate}-to-${endDate}.csv`);
+  }
+
+  function exportSavedMonthlyReportCsv(report: AnalyticsOverview["monthlyReports"][number]) {
+    const rows = [
+      ["Sierra Invoices Monthly Report"],
+      ["Month", report.month],
+      ["Generated at", report.generatedAt],
+      ["Email status", report.emailStatus],
+      ["Currency", report.currency],
+      [],
+      ["Summary"],
+      ["Total billed", report.metrics.issuedAmount.toFixed(2)],
+      ["Invoices issued", report.metrics.issuedCount],
+      ["Revenue collected", report.metrics.revenue.toFixed(2)],
+      ["Expenses", report.metrics.expenses.toFixed(2)],
+      ["Net result", report.metrics.profit.toFixed(2)],
+      ["Open amount", report.metrics.openAmount.toFixed(2)],
+      ["Overdue amount", report.metrics.overdueAmount.toFixed(2)],
+      ["Paid invoices", report.metrics.paidInvoices],
+      ["Unpaid invoices", report.metrics.unpaidInvoices],
+      [
+        "Average days to pay",
+        report.metrics.averageDaysToPay === null ? "Not enough paid invoices yet" : report.metrics.averageDaysToPay.toFixed(1),
+      ],
+      ["Average paid invoice value", report.metrics.averagePaidInvoiceValue.toFixed(2)],
+      [],
+      ["Client Breakdown"],
+      ["Client", "Invoices issued", "Billed"],
+      ...(report.metrics.topClients.length === 0
+        ? [["No billed client work"]]
+        : report.metrics.topClients.map((client) => [
+            client.clientName,
+            client.invoiceCount,
+            client.revenue.toFixed(2),
+          ])),
+      [],
+      ["Expense Breakdown"],
+      ["Category", "Amount"],
+      ...(report.metrics.expenseBreakdown.length === 0
+        ? [["No expenses booked"]]
+        : report.metrics.expenseBreakdown.map((entry) => [
+            getExpenseDisplayCategoryLabel(entry.category, entry.otherCategoryName),
+            entry.amount.toFixed(2),
+          ])),
+    ];
+
+    downloadCsvRows(rows, `monthly-report-${report.month}.csv`);
   }
 
   const comparisonData = useMemo(() => {
@@ -617,7 +671,7 @@ export default function AnalyticsPage() {
                 className="h-10 rounded-md bg-slate-950 px-4 text-white shadow-sm hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200"
               >
                 <Download className="mr-2 h-4 w-4" />
-                Export CSV
+                Download report CSV
               </Button>
             </div>
           </div>
@@ -980,12 +1034,30 @@ export default function AnalyticsPage() {
 
         <Card id="monthly-report">
           <CardHeader>
-            <CardTitle>Monthly Report</CardTitle>
+            <CardTitle>Monthly Reports</CardTitle>
             <p className="text-sm text-slate-500">
-              Saved report history generated automatically on the 1st of each month.
+              Download reports directly from Analytics. Email delivery is only a copy, so missed emails do not block your records.
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Current analytics report</p>
+                  <p className="mt-2 text-lg font-semibold text-slate-900 dark:text-slate-50">
+                    {startDate} to {endDate}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                    Uses the filters above, including billed totals, expenses, client breakdown, and payment health.
+                  </p>
+                </div>
+                <Button type="button" onClick={exportAnalyticsCsv} className="shrink-0">
+                  <Download className="h-4 w-4" />
+                  Download CSV
+                </Button>
+              </div>
+            </div>
+
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Latest saved report</p>
               <p className="mt-2 text-lg font-semibold text-slate-900 dark:text-slate-50">
@@ -1003,9 +1075,20 @@ export default function AnalyticsPage() {
                     Net result: {analytics.monthlyReports[0].currency} {formatMoney(analytics.monthlyReports[0].metrics.profit)}
                   </p>
                   <p>Email status: {analytics.monthlyReports[0].emailStatus}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => exportSavedMonthlyReportCsv(analytics.monthlyReports[0])}
+                    className="mt-2"
+                  >
+                    <Download className="h-4 w-4" />
+                    Download saved report
+                  </Button>
                 </div>
               ) : (
-                <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">The first saved report appears after the next monthly automation run.</p>
+                <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+                  No automated monthly report has been saved yet. Use the current analytics report above whenever you need the file.
+                </p>
               )}
             </div>
 
@@ -1023,9 +1106,20 @@ export default function AnalyticsPage() {
                           Generated {new Date(report.generatedAt).toLocaleDateString()} - {report.emailStatus}
                         </p>
                       </div>
-                      <p className="font-semibold text-slate-900 dark:text-slate-100">
-                        {report.currency} {formatMoney(report.metrics.profit)}
-                      </p>
+                      <div className="flex items-center gap-3">
+                        <p className="hidden font-semibold text-slate-900 dark:text-slate-100 sm:block">
+                          {report.currency} {formatMoney(report.metrics.profit)}
+                        </p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => exportSavedMonthlyReportCsv(report)}
+                        >
+                          <Download className="h-4 w-4" />
+                          Download
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
