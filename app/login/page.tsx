@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   getRememberSessionPreference,
   setRememberSession,
+  startClientLogout,
   supabase,
   syncSessionPersistence,
 } from "@/utils/supabase";
@@ -24,6 +25,7 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = useState(() => getRememberSessionPreference());
   const [isLoading, setIsLoading] = useState(false);
   const [workspaceClosed, setWorkspaceClosed] = useState(false);
+  const [setupFailed, setSetupFailed] = useState(false);
   const router = useRouter();
   const { toast } = useToast();
 
@@ -34,6 +36,7 @@ export default function LoginPage() {
 
     const params = new URLSearchParams(window.location.search);
     setWorkspaceClosed(params.get("workspace") === "closed");
+    setSetupFailed(params.get("setup") === "failed");
   }, []);
 
   const handleLogin = async () => {
@@ -90,7 +93,7 @@ export default function LoginPage() {
         } catch {
           result = {};
         }
-        await supabase.auth.signOut({ scope: "local" });
+        await startClientLogout();
 
         if (isEmailConfirmationRequiredMessage(result?.error)) {
           toast({
@@ -147,6 +150,12 @@ export default function LoginPage() {
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                   This workspace has been closed. Access has been removed, and legally required
                   records may still be retained.
+                </div>
+              ) : null}
+              {setupFailed ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  Login worked, but the workspace could not be prepared. Please try again in a
+                  moment.
                 </div>
               ) : null}
               <div className="space-y-2">

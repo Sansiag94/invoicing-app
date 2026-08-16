@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { setRememberSession, supabase } from "@/utils/supabase";
+import { setRememberSession, startClientLogout, supabase } from "@/utils/supabase";
 import AuthSplitShell from "@/components/AuthSplitShell";
 import RedirectIfAuthenticated from "@/components/RedirectIfAuthenticated";
 import { buildVerifyEmailPath } from "@/lib/authClient";
@@ -70,7 +70,7 @@ export default function SignupPage() {
       }
 
       if (data.session?.access_token) {
-        await supabase.auth.signOut({ scope: "local" });
+        await startClientLogout();
       }
 
       toast({

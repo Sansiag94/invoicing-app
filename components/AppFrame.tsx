@@ -164,13 +164,15 @@ export default function AppFrame({ children }: AppFrameProps) {
       }
 
       if (response.status === 423) {
-        startClientLogout();
+        await startClientLogout();
         void clearPwaAppCache();
         window.location.replace("/login?workspace=closed");
         return false;
       }
 
       console.error("Unable to initialize workspace:", errorMessage);
+      await startClientLogout();
+      void clearPwaAppCache();
       window.location.replace(`/login?setup=failed`);
       return false;
     }
