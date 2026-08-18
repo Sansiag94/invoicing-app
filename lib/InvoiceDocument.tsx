@@ -256,6 +256,27 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: "#6b7280",
   },
+  cancellationNotice: {
+    marginTop: mm(3),
+    paddingVertical: mm(2.6),
+    paddingHorizontal: mm(3.2),
+    borderWidth: 1,
+    borderColor: "#ef4444",
+    backgroundColor: "#fef2f2",
+  },
+  cancellationNoticeTitle: {
+    fontSize: 11,
+    fontWeight: "bold",
+    color: "#991b1b",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+    marginBottom: mm(1),
+  },
+  cancellationNoticeText: {
+    fontSize: 8.8,
+    color: "#7f1d1d",
+    lineHeight: 1.25,
+  },
   tableWrap: {
     marginTop: mm(10),
     marginBottom: mm(4),
@@ -968,6 +989,20 @@ const InvoiceDocument = ({
   const paymentNote = normalizeLine(invoice.paymentNote);
   const paymentNoteLines = [invoice.status === "paid" ? strings.invoiceAlreadyPaid : paymentNote].filter(Boolean);
   const effectivePaymentNote = paymentNoteLines.length > 0 ? paymentNoteLines.join("\n") : null;
+  const isCancelled = invoice.status === "cancelled";
+  const cancellationReasonText = normalizeLine(invoice.cancellationReason);
+  const cancellationNoteLabel =
+    invoiceLanguage === "de"
+      ? "Stornierungsnotiz"
+      : invoiceLanguage === "fr"
+        ? "Note d'annulation"
+        : invoiceLanguage === "it"
+          ? "Nota di annullamento"
+          : invoiceLanguage === "es"
+            ? "Nota de cancelacion"
+            : "Cancellation note";
+  const cancelledAtText = invoice.cancelledAt ? formatInvoiceDate(invoice.cancelledAt, invoiceLanguage) : null;
+  const heroBlockHeight = isCancelled ? mm(cancellationReasonText ? 50 : 42) : mm(24);
   const sellerLineCount = businessHeaderLines.length + sellerContactLines.length;
   const recipientLineCount = toCompactAddressLines(clientAddress).length + (clientVatNumber ? 1 : 0);
   const sellerHeaderHeight =
@@ -985,7 +1020,7 @@ const InvoiceDocument = ({
   );
   const firstPageHeroTop = firstPageHeaderBottom + mm(8);
   const firstPagePreparedRows = buildPreparedLineItemRows(invoice.lineItems, 1, invoiceLanguage);
-  const firstPageTableTop = firstPageHeroTop + mm(24);
+  const firstPageTableTop = firstPageHeroTop + heroBlockHeight;
   const firstPageTableHeight =
     TABLE_HEADER_HEIGHT + firstPagePreparedRows.reduce((sum, row) => sum + row.rowHeight, 0);
   const firstPageTotalsTop = firstPageTableTop + firstPageTableHeight + mm(8);
@@ -1191,7 +1226,7 @@ const InvoiceDocument = ({
           PAGE_TOP_MARGIN + mm(22) + recipientHeaderHeight
         );
         const heroTop = isFirstPage ? headerBottom + mm(8) : PAGE_TOP_MARGIN;
-        const tableTop = heroTop + mm(24);
+        const tableTop = heroTop + (isFirstPage ? heroBlockHeight : mm(24));
         return (
           <Page key={`invoice-page-${pageIndex}`} size="A4" style={styles.page} wrap={false}>
             <View style={styles.pageBody} />
@@ -1226,6 +1261,20 @@ const InvoiceDocument = ({
                     {strings.dueDate}: {formatInvoiceDate(invoice.dueDate, invoiceLanguage)}
                   </Text>
                   {invoice.subject ? <Text style={styles.invoiceSubject}>{strings.subject}: {invoice.subject}</Text> : null}
+                  {isCancelled ? (
+                    <View style={styles.cancellationNotice}>
+                      <Text style={styles.cancellationNoticeTitle}>{strings.status.cancelled}</Text>
+                      <Text style={styles.cancellationNoticeText}>
+                        {strings.invoiceCancelledNoPaymentDue}
+                        {cancelledAtText ? ` ${strings.status.cancelled}: ${cancelledAtText}.` : ""}
+                      </Text>
+                      {cancellationReasonText ? (
+                        <Text style={styles.cancellationNoticeText}>
+                          {cancellationNoteLabel}: {cancellationReasonText}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               </>
             ) : null}

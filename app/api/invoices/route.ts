@@ -114,6 +114,8 @@ export async function GET(request: Request) {
         discountValue: true,
         notes: true,
         paymentNote: true,
+        cancellationReason: true,
+        cancelledAt: true,
         publicToken: true,
         scheduledSendAt: true,
         scheduledSendFailure: true,

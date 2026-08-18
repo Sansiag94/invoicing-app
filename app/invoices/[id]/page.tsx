@@ -88,6 +88,8 @@ function formatEventLabel(type: string): string {
       return "Paid";
     case "cancelled":
       return "Cancelled";
+    case "cancellation_note":
+      return "Cancellation note";
     case "payment_review":
       return "Payment review";
     case "payment_recorded":
@@ -143,6 +145,8 @@ export default function InvoiceDetailPage() {
   const [showScheduleDialog, setShowScheduleDialog] = useState(false);
   const [showReminderConfirmDialog, setShowReminderConfirmDialog] = useState(false);
   const [showCancelConfirmDialog, setShowCancelConfirmDialog] = useState(false);
+  const [cancellationReason, setCancellationReason] = useState("");
+  const [isSavingCancellationReason, setIsSavingCancellationReason] = useState(false);
   const [showRecordPaymentDialog, setShowRecordPaymentDialog] = useState(false);
   const [showPreviewDialog, setShowPreviewDialog] = useState(false);
   const [billingLimitDetails, setBillingLimitDetails] = useState<BillingLimitDetails | null>(null);
@@ -270,6 +274,7 @@ export default function InvoiceDetailPage() {
     setNotes(dataInvoice.notes ?? "");
     setSaveNotesAsClientDefault(false);
     setPaymentNote(dataInvoice.paymentNote ?? "");
+    setCancellationReason(dataInvoice.cancellationReason ?? "");
     setLineItems(
       dataInvoice.lineItems.map((item) => ({
         id: item.id,
@@ -821,7 +826,10 @@ export default function InvoiceDetailPage() {
     setShowReminderConfirmDialog(true);
   };
 
-  const handleManualStatusChange = async (nextStatus: "paid" | "unpaid" | "cancelled") => {
+  const handleManualStatusChange = async (
+    nextStatus: "paid" | "unpaid" | "cancelled",
+    options?: { cancellationReason?: string }
+  ) => {
     if (!invoice || isUpdatingStatus || isEditing) {
       return;
     }
@@ -833,7 +841,7 @@ export default function InvoiceDetailPage() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({ status: nextStatus, cancellationReason: options?.cancellationReason }),
       });
 
       const result = (await response.json()) as (InvoiceDetails & {
@@ -873,6 +881,51 @@ export default function InvoiceDetailPage() {
       });
     } finally {
       setIsUpdatingStatus(false);
+    }
+  };
+
+  const handleSaveCancellationReason = async () => {
+    if (!invoice || invoice.status !== "cancelled" || isSavingCancellationReason || isEditing) {
+      return;
+    }
+
+    try {
+      setIsSavingCancellationReason(true);
+      const response = await authenticatedFetch(`/api/invoices/${invoice.id}/status`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ status: "cancelled", cancellationReason }),
+      });
+
+      const result = (await response.json()) as (InvoiceDetails & {
+        error?: string;
+        code?: string;
+        details?: unknown;
+      });
+
+      if (!response.ok) {
+        toast({
+          title: "Failed to save cancellation note",
+          description: result?.error ?? "Failed to save cancellation note",
+          variant: "error",
+        });
+        return;
+      }
+
+      setInvoice(result);
+      loadInvoiceIntoForm(result);
+      setSuccessMessage("Cancellation note saved.");
+    } catch (error) {
+      console.error("Error saving cancellation note:", error);
+      toast({
+        title: "Failed to save cancellation note",
+        description: "Failed to save cancellation note",
+        variant: "error",
+      });
+    } finally {
+      setIsSavingCancellationReason(false);
     }
   };
 
@@ -1418,7 +1471,10 @@ export default function InvoiceDetailPage() {
           {!isEditing && (invoice.status === "issued" || invoice.status === "sent" || invoice.status === "overdue") ? (
             <Button
               variant="outline"
-              onClick={() => setShowCancelConfirmDialog(true)}
+              onClick={() => {
+                setCancellationReason(invoice.cancellationReason ?? "");
+                setShowCancelConfirmDialog(true);
+              }}
               disabled={isUpdatingStatus || isSending || isDuplicating || isDeleting}
               className="w-full sm:w-auto"
             >
@@ -1518,9 +1574,42 @@ export default function InvoiceDetailPage() {
         </div>
       ) : null}
       {invoice.status === "cancelled" ? (
-        <div className="rounded-md border border-slate-200 bg-slate-50/80 px-4 py-3 text-sm text-slate-700">
-          This invoice is cancelled. It stays on record, but reminders, card checkout, and
-          amount due are now treated as {invoice.currency} 0.00 until you reopen it.
+        <div className="space-y-4 rounded-md border border-slate-200 bg-slate-50/80 px-4 py-3 text-sm text-slate-700">
+          <div>
+            <p className="font-medium text-slate-900">This invoice is cancelled.</p>
+            <p>
+              It stays on record, reminders and payment collection are stopped, and amount due is
+              treated as {invoice.currency} 0.00 until you reopen it.
+            </p>
+            {invoice.cancelledAt ? (
+              <p className="mt-1 text-xs text-slate-500">Cancelled on {formatDateTime(invoice.cancelledAt)}.</p>
+            ) : null}
+          </div>
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+            <div className="space-y-2">
+              <Label htmlFor="cancellation-reason">Cancellation note for records</Label>
+              <Textarea
+                id="cancellation-reason"
+                rows={3}
+                value={cancellationReason}
+                onChange={(event) => setCancellationReason(event.target.value)}
+                placeholder="Example: Recreated as EUR invoice at client's request."
+                className="bg-white"
+              />
+              <p className="text-xs text-slate-500">
+                This note appears in the activity history and on cancelled invoice PDFs.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleSaveCancellationReason()}
+              disabled={isSavingCancellationReason || isUpdatingStatus}
+              className="w-full lg:w-auto"
+            >
+              {isSavingCancellationReason ? "Saving..." : "Save cancellation note"}
+            </Button>
+          </div>
         </div>
       ) : null}
 
@@ -2372,28 +2461,52 @@ export default function InvoiceDetailPage() {
         }}
       />
 
-      <ConfirmDialog
-        open={showCancelConfirmDialog}
-        onOpenChange={setShowCancelConfirmDialog}
-        title="Cancel Invoice"
-        description={
-          <>
-            Cancel invoice <strong>{invoice.invoiceNumber}</strong>? It will stay on record,
-            reminders and payment collection will stop, and the amount due will be treated as{" "}
-            <strong>
-              {invoice.currency} 0.00
-            </strong>
-            .
-          </>
-        }
-        confirmLabel="Cancel Invoice"
-        confirmVariant="destructive"
-        isConfirming={isUpdatingStatus}
-        onConfirm={() => {
-          setShowCancelConfirmDialog(false);
-          void handleManualStatusChange("cancelled");
-        }}
-      />
+      <Dialog open={showCancelConfirmDialog} onOpenChange={setShowCancelConfirmDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel Invoice</DialogTitle>
+            <DialogDescription>
+              Cancel invoice <strong>{invoice.invoiceNumber}</strong>? It will stay on record,
+              reminders and payment collection will stop, and the amount due will be treated as{" "}
+              <strong>{invoice.currency} 0.00</strong>.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="cancel-invoice-reason">Cancellation note</Label>
+            <Textarea
+              id="cancel-invoice-reason"
+              rows={3}
+              value={cancellationReason}
+              onChange={(event) => setCancellationReason(event.target.value)}
+              placeholder="Optional. Example: Recreated as EUR invoice at client's request."
+            />
+            <p className="text-xs text-slate-500">
+              This note appears in the activity history and on cancelled invoice PDFs.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowCancelConfirmDialog(false)}
+              disabled={isUpdatingStatus}
+            >
+              Keep Invoice
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setShowCancelConfirmDialog(false);
+                void handleManualStatusChange("cancelled", { cancellationReason });
+              }}
+              disabled={isUpdatingStatus}
+            >
+              {isUpdatingStatus ? "Cancelling..." : "Cancel Invoice"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={showRecordPaymentDialog} onOpenChange={setShowRecordPaymentDialog}>
         <DialogContent>

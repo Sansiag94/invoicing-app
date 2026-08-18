@@ -10,6 +10,7 @@ export type InvoiceEventType =
   | "viewed"
   | "paid"
   | "cancelled"
+  | "cancellation_note"
   | "reopened"
   | "duplicated"
   | "scheduled_send"

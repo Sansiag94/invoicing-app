@@ -128,6 +128,8 @@ model Invoice {
   discountValue Float         @default(0)
   notes         String?
   paymentNote   String?
+  cancellationReason String?
+  cancelledAt   DateTime?
   publicToken   String?
   scheduledSendAt DateTime?
   scheduledSendFailure String?

@@ -103,6 +103,8 @@ export async function GET(request: Request) {
       discountValue: 0,
       notes: "Thank you for your business.",
       paymentNote: null,
+      cancellationReason: null,
+      cancelledAt: null,
       publicToken: null,
       scheduledSendAt: null,
       scheduledSendFailure: null,

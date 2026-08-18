@@ -16,12 +16,22 @@ import { convertWithRate, getChfAccountingConversion } from "@/lib/exchangeRates
 
 type UpdateInvoiceStatusBody = {
   status?: unknown;
+  cancellationReason?: unknown;
 };
 
 type InvoiceStatusAction = "paid" | "unpaid" | "cancelled";
 
 function asStatus(value: unknown): InvoiceStatusAction | null {
   return value === "paid" || value === "unpaid" || value === "cancelled" ? value : null;
+}
+
+function asOptionalNote(value: unknown, maxLength = 700): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed.slice(0, maxLength) : null;
 }
 
 export async function PATCH(
@@ -193,6 +203,9 @@ export async function PATCH(
     }
 
     if (nextStatus === "cancelled") {
+      const hasCancellationReasonInput = typeof body.cancellationReason === "string";
+      const cancellationReason = asOptionalNote(body.cancellationReason);
+
       if (invoice.status === "draft") {
         return apiError("Draft invoices can be deleted or edited instead of cancelled.", 400);
       }
@@ -202,7 +215,39 @@ export async function PATCH(
       }
 
       if (invoice.status === "cancelled") {
-        return apiError("Invoice is already cancelled", 400);
+        if (!hasCancellationReasonInput) {
+          return apiError("Invoice is already cancelled", 400);
+        }
+
+        const updated = await prisma.invoice.update({
+          where: { id: invoice.id },
+          data: { cancellationReason },
+          include: {
+            client: true,
+            lineItems: {
+              orderBy: { position: "asc" },
+            },
+            business: true,
+            payments: {
+              orderBy: { createdAt: "desc" },
+            },
+            attachments: {
+              orderBy: { createdAt: "asc" },
+            },
+          },
+        });
+
+        await logInvoiceEvent({
+          invoiceId: invoice.id,
+          type: "cancellation_note",
+          actor: user.email ?? "User",
+          details: cancellationReason
+            ? `Cancellation note updated: ${cancellationReason}`
+            : "Cancellation note cleared.",
+        });
+
+        const events = await listInvoiceEvents(updated.id);
+        return NextResponse.json({ ...updated, events });
       }
 
       const updated = await prisma.$transaction(async (tx) => {
@@ -210,6 +255,8 @@ export async function PATCH(
           where: { id: invoice.id },
           data: {
             status: "cancelled",
+            cancellationReason,
+            cancelledAt: new Date(),
             stripeCheckoutSessionId: null,
             stripeCheckoutSessionExpiresAt: null,
           },
@@ -238,7 +285,9 @@ export async function PATCH(
           invoiceId: invoice.id,
           type: "cancelled",
           actor: user.email ?? "User",
-          details: "Invoice cancelled. No payment is due.",
+          details: cancellationReason
+            ? `Invoice cancelled. No payment is due. Reason: ${cancellationReason}`
+            : "Invoice cancelled. No payment is due.",
         });
       }
 
@@ -275,6 +324,8 @@ export async function PATCH(
         where: { id: invoice.id },
         data: {
           status: reopenedStatus,
+          cancellationReason: null,
+          cancelledAt: null,
           stripeCheckoutSessionId: null,
           stripeCheckoutSessionExpiresAt: null,
         },

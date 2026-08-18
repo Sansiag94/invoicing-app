@@ -147,6 +147,8 @@ export interface InvoiceSummary {
   amountDue?: number;
   notes: string | null;
   paymentNote: string | null;
+  cancellationReason: string | null;
+  cancelledAt: string | null;
   discountType: DiscountType;
   discountValue: number;
   publicToken: string | null;
@@ -542,6 +544,8 @@ export interface PublicInvoiceDetails {
   totalAmount: number;
   notes: string | null;
   paymentNote: string | null;
+  cancellationReason: string | null;
+  cancelledAt: string | null;
   discountType: DiscountType;
   discountValue: number;
   publicToken: string | null;

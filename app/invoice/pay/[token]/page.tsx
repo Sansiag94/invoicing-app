@@ -622,7 +622,12 @@ export default function PublicInvoicePage() {
       ) : null}
       {invoice.status === "cancelled" ? (
         <div className="rounded-md border border-slate-200 bg-slate-50/80 px-4 py-3 text-sm text-slate-700 print:hidden">
-          {strings.invoiceCancelledNoPaymentDue}
+          <p>{strings.invoiceCancelledNoPaymentDue}</p>
+          {invoice.cancellationReason ? (
+            <p className="mt-2 text-slate-600">
+              Cancellation note: {invoice.cancellationReason}
+            </p>
+          ) : null}
         </div>
       ) : null}
       {invoice.status === "paid" ? (
