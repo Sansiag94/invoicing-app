@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Download, FileCheck2, PencilLine } from "lucide-react";
+import { ArrowLeft, CalendarClock, Download, FileCheck2, PencilLine, Send } from "lucide-react";
 import UpgradeDialog from "@/components/billing/UpgradeDialog";
 import { getBillingLimitDetails } from "@/lib/billingClient";
 import { authenticatedFetch } from "@/utils/authenticatedFetch";
@@ -11,6 +11,9 @@ import { BillingLimitDetails, InvoiceDetails } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import ConfirmDialog from "@/components/ui/confirm-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useToast } from "@/components/ui/toast";
 
 function extractPdfFilename(contentDisposition: string | null): string | null {
@@ -25,6 +28,17 @@ function extractPdfFilename(contentDisposition: string | null): string | null {
   return basicMatch?.[1] ?? null;
 }
 
+function toDateInputValue(value: string | Date | null | undefined): string {
+  if (!value) return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toISOString().slice(0, 10);
+}
+
+function getTodayDateInputValue(): string {
+  return toDateInputValue(new Date());
+}
+
 export default function InvoicePreviewPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -36,9 +50,13 @@ export default function InvoicePreviewPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isIssuing, setIsIssuing] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [isSchedulingSend, setIsSchedulingSend] = useState(false);
   const [billingLimitDetails, setBillingLimitDetails] = useState<BillingLimitDetails | null>(null);
   const [isOpeningBilling, setIsOpeningBilling] = useState(false);
   const [showIssueConfirmDialog, setShowIssueConfirmDialog] = useState(false);
+  const [showScheduleDialog, setShowScheduleDialog] = useState(false);
+  const [scheduledSendDate, setScheduledSendDate] = useState("");
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const activePdfUrlRef = useRef<string | null>(null);
   const { toast } = useToast();
@@ -112,6 +130,28 @@ export default function InvoicePreviewPage() {
       });
       setIsOpeningBilling(false);
     }
+  }
+
+  async function refreshInvoice() {
+    if (!id) return;
+
+    const response = await authenticatedFetch(`/api/invoices/${id}`);
+    const result = (await response.json().catch(() => null)) as InvoiceDetails | { error?: string } | null;
+
+    if (!response.ok || !result) {
+      const errorMessage = result && "error" in result ? result.error : "Failed to refresh invoice";
+      throw new Error(errorMessage ?? "Failed to refresh invoice");
+    }
+
+    if ("error" in result) {
+      throw new Error(result.error ?? "Failed to refresh invoice");
+    }
+
+    if (!("id" in result)) {
+      throw new Error("Failed to refresh invoice");
+    }
+
+    setInvoice(result as InvoiceDetails);
   }
 
   useEffect(() => {
@@ -233,6 +273,145 @@ export default function InvoicePreviewPage() {
     window.location.assign(pdfUrl);
   };
 
+  const sendInvoiceNow = async () => {
+    if (!invoice) {
+      return;
+    }
+
+    try {
+      setIsSending(true);
+      const response = await authenticatedFetch(`/api/invoices/${invoice.id}/send`, {
+        method: "POST",
+      });
+      const result = (await response.json()) as {
+        message?: string;
+        status?: InvoiceDetails["status"];
+        invoiceNumber?: string;
+        error?: string;
+        code?: string;
+        details?: unknown;
+      };
+
+      if (!response.ok) {
+        if (handleBillingLimitResponse(result)) {
+          return;
+        }
+
+        toast({
+          title: "Failed to send invoice",
+          description: result?.error ?? "Failed to send invoice",
+          variant: "error",
+        });
+        return;
+      }
+
+      setInvoice((current) =>
+        current
+          ? {
+              ...current,
+              status: result.status ?? (current.status === "paid" ? "paid" : "sent"),
+              invoiceNumber: result.invoiceNumber ?? current.invoiceNumber,
+            }
+          : current
+      );
+      setSuccessMessage(result?.message ?? "Invoice sent.");
+      await refreshInvoice();
+    } catch (error) {
+      console.error("Error sending invoice:", error);
+      toast({
+        title: "Failed to send invoice",
+        description: "Failed to send invoice",
+        variant: "error",
+      });
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleSendInvoice = () => {
+    if (!invoice) {
+      return;
+    }
+
+    if (invoice.status === "draft") {
+      toast({
+        title: "Create final invoice first",
+        description: "Drafts need an official invoice number before the final version can be emailed.",
+        variant: "error",
+      });
+      return;
+    }
+
+    if (!invoice.client.email?.trim()) {
+      toast({
+        title: "Client email missing",
+        description: "Add an email to this client before sending invoices from the app.",
+        variant: "error",
+      });
+      return;
+    }
+
+    void sendInvoiceNow();
+  };
+
+  const openScheduleDialog = () => {
+    if (!invoice) return;
+
+    if (!invoice.client.email?.trim()) {
+      toast({
+        title: "Client email missing",
+        description: "Add an email to this client before scheduling invoice delivery.",
+        variant: "error",
+      });
+      return;
+    }
+
+    setScheduledSendDate(
+      invoice.scheduledSendAt ? toDateInputValue(invoice.scheduledSendAt) : getTodayDateInputValue()
+    );
+    setShowScheduleDialog(true);
+  };
+
+  const scheduleInvoiceSend = async () => {
+    if (!invoice || !scheduledSendDate) {
+      return;
+    }
+
+    try {
+      setIsSchedulingSend(true);
+      const response = await authenticatedFetch(`/api/invoices/${invoice.id}/schedule-send`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ scheduledSendDate }),
+      });
+      const result = (await response.json()) as { error?: string; message?: string };
+
+      if (!response.ok) {
+        toast({
+          title: "Unable to schedule invoice",
+          description: result.error ?? "Unable to schedule invoice",
+          variant: "error",
+        });
+        return;
+      }
+
+      setShowScheduleDialog(false);
+      setSuccessMessage(result.message ?? "Invoice scheduled.");
+      await refreshInvoice();
+    } catch (error) {
+      console.error("Error scheduling invoice:", error);
+      toast({
+        title: "Unable to schedule invoice",
+        description: "Unable to schedule invoice",
+        variant: "error",
+      });
+    } finally {
+      setIsSchedulingSend(false);
+    }
+  };
+
   const issueInvoiceNow = async () => {
     if (!id) {
       return;
@@ -265,7 +444,7 @@ export default function InvoicePreviewPage() {
         return;
       }
 
-      setSuccessMessage(result?.message ?? "Final invoice created. Return to the invoice page to send, schedule, or add payment details.");
+      setSuccessMessage(result?.message ?? "Final invoice created. Next: send it now, schedule it, or download the PDF.");
       window.location.reload();
     } catch (error) {
       console.error("Error issuing invoice:", error);
@@ -302,6 +481,23 @@ export default function InvoicePreviewPage() {
       ? "Review the draft PDF before creating the final invoice."
       : "Review the final invoice PDF."
     : "Loading invoice preview...";
+  const clientEmail = invoice?.client.email?.trim() ?? "";
+  const canEmailClient = Boolean(clientEmail);
+  const canSendInvoice = Boolean(invoice && !isDraft && invoice.status === "issued" && canEmailClient);
+  const canScheduleSend = Boolean(
+    invoice && (invoice.status === "draft" || invoice.status === "issued") && canEmailClient
+  );
+  const deliveryHelpText = !invoice
+    ? null
+    : isDraft
+      ? "Create the final invoice before emailing it to the client."
+      : !canEmailClient
+        ? "No email is saved for this client. Download the PDF or add an email before sending from the app."
+        : invoice.status === "issued"
+          ? "Ready to send now or schedule for later."
+          : invoice.status === "sent"
+            ? "This invoice has already been sent. Use reminders from the invoice page if payment is still pending."
+            : null;
 
   return (
     <div className="space-y-4">
@@ -326,7 +522,7 @@ export default function InvoicePreviewPage() {
           </div>
         </div>
 
-        <div className="grid w-full grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white/90 p-2 shadow-sm dark:border-slate-700 dark:bg-slate-900/90 sm:w-auto sm:grid-cols-2 xl:flex xl:flex-wrap xl:items-center xl:justify-end">
+        <div className="grid w-full grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white/90 p-2 shadow-sm dark:border-slate-700 dark:bg-slate-900/90 sm:w-auto sm:grid-cols-2 xl:flex xl:max-w-[900px] xl:flex-wrap xl:items-center xl:justify-end">
           {isDraft ? (
             <Button
               variant="default"
@@ -336,6 +532,35 @@ export default function InvoicePreviewPage() {
             >
               <FileCheck2 className="h-4 w-4" />
               {isIssuing ? "Creating..." : "Create Final Invoice"}
+            </Button>
+          ) : null}
+          {invoice?.status === "issued" || isDraft ? (
+            <Button
+              variant="outline"
+              onClick={handleSendInvoice}
+              disabled={!canSendInvoice || isSending || isIssuing || isLoading}
+              title={
+                isDraft
+                  ? "Create the final invoice before sending it to the client."
+                  : !canEmailClient
+                    ? "Add a client email before sending from the app."
+                    : undefined
+              }
+              className="w-full sm:w-auto"
+            >
+              <Send className="h-4 w-4" />
+              {isSending ? "Sending..." : "Send Invoice"}
+            </Button>
+          ) : null}
+          {invoice?.status === "issued" || isDraft ? (
+            <Button
+              variant="outline"
+              onClick={openScheduleDialog}
+              disabled={!canScheduleSend || isSchedulingSend || isIssuing || isLoading}
+              className="w-full sm:w-auto"
+            >
+              <CalendarClock className="h-4 w-4" />
+              {invoice?.scheduledSendAt ? "Reschedule Send" : "Schedule Send"}
             </Button>
           ) : null}
           <Button variant="outline" onClick={handleDownloadPdf} disabled={!pdfUrl || isLoading || isIssuing} className="w-full sm:w-auto">
@@ -351,6 +576,11 @@ export default function InvoicePreviewPage() {
               <PencilLine className="h-4 w-4" />
               Edit Draft
             </Button>
+          ) : null}
+          {deliveryHelpText ? (
+            <p className="col-span-2 px-1 text-xs text-slate-500 dark:text-slate-400 xl:basis-full xl:text-right">
+              {deliveryHelpText}
+            </p>
           ) : null}
         </div>
       </div>
@@ -370,7 +600,7 @@ export default function InvoicePreviewPage() {
           ) : isMobile ? (
             <div className="space-y-4 px-6 py-8">
               <p className="text-sm text-slate-600">
-                Open the PDF to inspect the document. Return to the invoice page for sending, scheduling, attachments, and payments.
+                Open the PDF to inspect the document. Return here to send, schedule, or download from the action bar.
               </p>
               <div className="flex flex-col gap-3">
                 <Button onClick={handleOpenPdfPreview}>
@@ -409,6 +639,41 @@ export default function InvoicePreviewPage() {
           void issueInvoiceNow();
         }}
       />
+
+      <Dialog open={showScheduleDialog} onOpenChange={setShowScheduleDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Schedule Final Send</DialogTitle>
+            <DialogDescription>
+              Choose when the final invoice should be emailed to the client.
+              {invoice?.status === "draft"
+                ? " If this is still a draft on that date, Sierra Invoices will create the official invoice first, then send it."
+                : " This invoice already has its official number, so only the email delivery is scheduled."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="scheduled-send-date">Send final invoice on</Label>
+            <Input
+              id="scheduled-send-date"
+              type="date"
+              min={getTodayDateInputValue()}
+              value={scheduledSendDate}
+              onChange={(event) => setScheduledSendDate(event.target.value)}
+            />
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              On the selected date, the final invoice will be sent to the client email saved on this invoice.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowScheduleDialog(false)} disabled={isSchedulingSend}>
+              Cancel
+            </Button>
+            <Button onClick={scheduleInvoiceSend} disabled={!scheduledSendDate || isSchedulingSend}>
+              {isSchedulingSend ? "Scheduling..." : "Schedule Final Send"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <UpgradeDialog
         open={Boolean(billingLimitDetails)}
