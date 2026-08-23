@@ -36,6 +36,14 @@ function formatInvoiceStatus(status: string): string {
   return status;
 }
 
+function getClientInvoiceAmountDue(invoice: ClientDetails["invoices"][number]): number {
+  if (invoice.status === "paid" || invoice.status === "cancelled") {
+    return 0;
+  }
+
+  return Math.max(0, invoice.amountDue ?? invoice.totalAmount);
+}
+
 function getTodayDateInputValue(baseDate = new Date()): string {
   const year = baseDate.getFullYear();
   const month = String(baseDate.getMonth() + 1).padStart(2, "0");
@@ -628,8 +636,8 @@ export default function ClientDetailPage() {
   }
 
   const displayName = client.companyName || client.contactName || client.email || "Client";
-  const openInvoices = client.invoices.filter((invoice) => invoice.status !== "paid");
-  const outstandingTotal = openInvoices.reduce((sum, invoice) => sum + invoice.totalAmount, 0);
+  const openInvoices = client.invoices.filter((invoice) => invoice.status !== "paid" && invoice.status !== "cancelled");
+  const outstandingTotal = openInvoices.reduce((sum, invoice) => sum + getClientInvoiceAmountDue(invoice), 0);
   const outstandingCurrency = openInvoices[0]?.currency ?? client.invoices[0]?.currency ?? "CHF";
   const unbilledItems = workItems.filter((item) => item.status === "unbilled");
   const selectedWorkItems = unbilledItems.filter((item) => selectedWorkItemIds.includes(item.id));
