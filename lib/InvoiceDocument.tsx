@@ -25,6 +25,8 @@ type InvoiceWithRelations = Prisma.InvoiceGetPayload<{
     business: true;
   };
 }>;
+type InvoiceLineItem = InvoiceWithRelations["lineItems"][number];
+type InvoiceLanguageValue = ReturnType<typeof normalizeInvoiceLanguage>;
 
 const POINTS_PER_MM = 72 / 25.4;
 
@@ -40,7 +42,6 @@ type PreparedLineItemRow = {
   quantityText: string;
   unitPriceText: string;
   amountText: string;
-  isTerminalRow: boolean;
 };
 
 function wrapTextLines(value: string, maxCharsPerLine: number): string[] {
@@ -73,36 +74,46 @@ function wrapTextLines(value: string, maxCharsPerLine: number): string[] {
   return lines;
 }
 
+function buildLineItemDescriptionLines(item: InvoiceLineItem, language: InvoiceLanguageValue): string[] {
+  const discountType = item.discountType ?? "none";
+  const discountValue = item.discountValue ?? 0;
+  const discountLabel =
+    discountValue > 0 && discountType !== "none"
+      ? discountType === "percentage"
+        ? `${getInvoiceStrings(language).discount}: ${formatInvoiceMoney(discountValue, language)}%`
+        : `${getInvoiceStrings(language).discount}: ${formatInvoiceMoney(discountValue, language)}`
+      : null;
+  const descriptionLines = [
+    ...wrapTextLines(item.description, 46),
+    ...(discountLabel ? wrapTextLines(discountLabel, 46) : []),
+  ];
+
+  return descriptionLines.length > 0 ? descriptionLines : [""];
+}
+
+function measureLineItemRowHeight(item: InvoiceLineItem, language: InvoiceLanguageValue): number {
+  const lines = buildLineItemDescriptionLines(item, language);
+
+  return Math.max(TABLE_ROW_MIN_HEIGHT, lines.length * 9.3 * TABLE_TEXT_LINE_HEIGHT_RATIO + mm(4.2));
+}
+
 function buildPreparedLineItemRows(
   lineItems: InvoiceWithRelations["lineItems"],
   startIndex: number,
-  language: ReturnType<typeof normalizeInvoiceLanguage>
+  language: InvoiceLanguageValue
 ): PreparedLineItemRow[] {
-  return lineItems.flatMap((item, index) => {
-    const discountType = item.discountType ?? "none";
-    const discountValue = item.discountValue ?? 0;
-    const discountLabel =
-      discountValue > 0 && discountType !== "none"
-        ? discountType === "percentage"
-          ? `${getInvoiceStrings(language).discount}: ${formatInvoiceMoney(discountValue, language)}%`
-          : `${getInvoiceStrings(language).discount}: ${formatInvoiceMoney(discountValue, language)}`
-        : null;
-    const descriptionLines = [
-      ...wrapTextLines(item.description, 46),
-      ...(discountLabel ? wrapTextLines(discountLabel, 46) : []),
-    ];
-    const lines = descriptionLines.length > 0 ? descriptionLines : [""];
+  return lineItems.map((item, index) => {
+    const lines = buildLineItemDescriptionLines(item, language);
 
-    return lines.map((line, lineIndex) => ({
-      id: `${item.id}-${lineIndex}`,
-      indexLabel: lineIndex === 0 ? String(startIndex + index) : "",
-      descriptionText: line,
-      rowHeight: TABLE_ROW_MIN_HEIGHT,
-      quantityText: lineIndex === 0 ? formatQuantity(item.quantity) : "",
-      unitPriceText: lineIndex === 0 ? formatInvoiceMoney(item.unitPrice, language) : "",
-      amountText: lineIndex === 0 ? formatInvoiceMoney(calculateLineNetAmount(item), language) : "",
-      isTerminalRow: lineIndex === lines.length - 1,
-    }));
+    return {
+      id: item.id,
+      indexLabel: String(startIndex + index),
+      descriptionText: lines.join("\n"),
+      rowHeight: measureLineItemRowHeight(item, language),
+      quantityText: formatQuantity(item.quantity),
+      unitPriceText: formatInvoiceMoney(item.unitPrice, language),
+      amountText: formatInvoiceMoney(calculateLineNetAmount(item), language),
+    };
   });
 }
 
@@ -140,8 +151,6 @@ function measureBlockHeight(lineCount: number, lineHeight: number, gap: number):
   return lineCount * lineHeight + Math.max(0, lineCount - 1) * gap;
 }
 
-const FIRST_PAGE_ROWS_NO_QR = 14;
-const NEXT_PAGE_ROWS_NO_QR = 24;
 const A4_PAGE_HEIGHT = mm(297);
 const PAGE_TOP_MARGIN = mm(25);
 const PAGE_SIDE_MARGIN = mm(20);
@@ -162,6 +171,11 @@ const COL_TOTAL_WIDTH = mm(23);
 const TABLE_HEADER_HEIGHT = mm(7);
 const TABLE_ROW_MIN_HEIGHT = mm(8.5);
 const TABLE_TEXT_LINE_HEIGHT_RATIO = 1.25;
+const CONTINUATION_TABLE_TOP = PAGE_TOP_MARGIN + mm(24);
+const TABLE_TO_TOTALS_GAP = mm(8);
+const TOTALS_TO_CLOSING_GAP = mm(9);
+const CLOSING_TO_NOTE_GAP = mm(7);
+const CONTENT_BOTTOM_SAFETY_GAP = mm(6);
 const SELLER_BLOCK_WIDTH = mm(82);
 const RECIPIENT_BLOCK_WIDTH = mm(58);
 const RECIPIENT_LEFT = PAGE_SIDE_MARGIN + CONTENT_WIDTH - RECIPIENT_BLOCK_WIDTH;
@@ -784,94 +798,109 @@ function toPaymentAddressLines(address: ReturnType<typeof parsePostalAddress>): 
     .filter((line) => line && line.trim().length > 0);
 }
 
-function paginateWithoutQr<T>(items: T[]): T[][] {
-  if (items.length <= FIRST_PAGE_ROWS_NO_QR) {
-    return [items];
+function getTableTopForPage(pageIndex: number, firstPageTableTop: number): number {
+  return pageIndex === 0 ? firstPageTableTop : CONTINUATION_TABLE_TOP;
+}
+
+function getPageStartIndex(lineItemPages: InvoiceLineItem[][], pageIndex: number): number {
+  return lineItemPages.slice(0, pageIndex).reduce((sum, pageItems) => sum + pageItems.length, 1);
+}
+
+function measureLineItemsTableHeight(
+  lineItems: InvoiceLineItem[],
+  startIndex: number,
+  language: InvoiceLanguageValue
+): number {
+  if (lineItems.length === 0) {
+    return 0;
   }
 
-  const pages: T[][] = [];
+  return (
+    TABLE_HEADER_HEIGHT +
+    buildPreparedLineItemRows(lineItems, startIndex, language).reduce((sum, row) => sum + row.rowHeight, 0)
+  );
+}
+
+function paginateLineItemsByHeight(
+  lineItems: InvoiceLineItem[],
+  language: InvoiceLanguageValue,
+  firstPageTableTop: number,
+  contentBottomLimit: number
+): InvoiceLineItem[][] {
+  if (lineItems.length === 0) {
+    return [[]];
+  }
+
+  const pages: InvoiceLineItem[][] = [];
   let index = 0;
 
-  pages.push(items.slice(index, index + FIRST_PAGE_ROWS_NO_QR));
-  index += FIRST_PAGE_ROWS_NO_QR;
+  while (index < lineItems.length) {
+    const pageIndex = pages.length;
+    const tableTop = getTableTopForPage(pageIndex, firstPageTableTop);
+    const availableTableHeight = Math.max(TABLE_HEADER_HEIGHT + TABLE_ROW_MIN_HEIGHT, contentBottomLimit - tableTop);
+    const pageItems: InvoiceLineItem[] = [];
+    let tableHeight = TABLE_HEADER_HEIGHT;
 
-  while (index < items.length) {
-    pages.push(items.slice(index, index + NEXT_PAGE_ROWS_NO_QR));
-    index += NEXT_PAGE_ROWS_NO_QR;
+    while (index < lineItems.length) {
+      const rowHeight = measureLineItemRowHeight(lineItems[index], language);
+      const nextHeight = tableHeight + rowHeight;
+
+      if (pageItems.length > 0 && nextHeight > availableTableHeight) {
+        break;
+      }
+
+      pageItems.push(lineItems[index]);
+      tableHeight = nextHeight;
+      index += 1;
+
+      if (tableHeight > availableTableHeight) {
+        break;
+      }
+    }
+
+    pages.push(pageItems);
   }
 
   return pages;
 }
 
-function paginateLineItems<T>(
-  items: T[],
-  includeQr: boolean,
-  allowQrOnFirstPage: boolean,
-  forceLineItemContinuation: boolean,
-  forceStandaloneClosingPage: boolean
-): {
-  pages: T[][];
-  qrPageIndex: number | null;
-  totalsPageIndex: number;
-  closingPageIndex: number | null;
-  standaloneClosingPage: boolean;
-  standaloneQrPage: boolean;
-} {
-  if (!includeQr) {
-    const pages = paginateWithoutQr(items);
-    if (forceLineItemContinuation && pages.length === 1 && items.length > 1) {
-      return {
-        pages: [items.slice(0, -1), items.slice(-1)],
-        qrPageIndex: null,
-        totalsPageIndex: 1,
-        closingPageIndex: forceStandaloneClosingPage ? null : 1,
-        standaloneClosingPage: forceStandaloneClosingPage,
-        standaloneQrPage: false,
-      };
+function reserveSpaceOnLastPage(
+  lineItemPages: InvoiceLineItem[][],
+  language: InvoiceLanguageValue,
+  firstPageTableTop: number,
+  contentBottomLimit: number,
+  reservedAfterTableHeight: number
+): { pages: InvoiceLineItem[][]; fits: boolean } {
+  const pages = lineItemPages.map((pageItems) => [...pageItems]);
+
+  while (pages.length > 0) {
+    const lastPageIndex = pages.length - 1;
+    const lastPageItems = pages[lastPageIndex];
+    const lastPageStartIndex = getPageStartIndex(pages, lastPageIndex);
+    const tableTop = getTableTopForPage(lastPageIndex, firstPageTableTop);
+    const availableTableHeight = contentBottomLimit - tableTop - reservedAfterTableHeight;
+    const tableHeight = measureLineItemsTableHeight(lastPageItems, lastPageStartIndex, language);
+
+    if (tableHeight <= availableTableHeight) {
+      return { pages, fits: true };
     }
 
-    return {
-      pages,
-      qrPageIndex: null,
-      totalsPageIndex: pages.length - 1,
-      closingPageIndex: forceStandaloneClosingPage ? null : pages.length - 1,
-      standaloneClosingPage: forceStandaloneClosingPage,
-      standaloneQrPage: false,
-    };
+    if (lastPageItems.length <= 1) {
+      if (lastPageItems.length === 1) {
+        pages.push([]);
+        continue;
+      }
+
+      return { pages, fits: false };
+    }
+
+    const movedItem = lastPageItems.pop();
+    if (movedItem) {
+      pages.push([movedItem]);
+    }
   }
 
-  const pages = paginateWithoutQr(items);
-
-  if (forceLineItemContinuation && pages.length === 1 && items.length > 1) {
-    return {
-      pages: [items.slice(0, -1), items.slice(-1)],
-      qrPageIndex: null,
-      totalsPageIndex: 1,
-      closingPageIndex: forceStandaloneClosingPage ? null : 1,
-      standaloneClosingPage: forceStandaloneClosingPage,
-      standaloneQrPage: true,
-    };
-  }
-
-  if (allowQrOnFirstPage && pages.length === 1) {
-    return {
-      pages,
-      qrPageIndex: 0,
-      totalsPageIndex: 0,
-      closingPageIndex: 0,
-      standaloneClosingPage: false,
-      standaloneQrPage: false,
-    };
-  }
-
-  return {
-    pages,
-    qrPageIndex: null,
-    totalsPageIndex: pages.length - 1,
-    closingPageIndex: forceStandaloneClosingPage ? null : pages.length - 1,
-    standaloneClosingPage: forceStandaloneClosingPage,
-    standaloneQrPage: true,
-  };
+  return { pages, fits: true };
 }
 
 const InvoiceDocument = ({
@@ -1019,60 +1048,75 @@ const InvoiceDocument = ({
     PAGE_TOP_MARGIN + mm(22) + recipientHeaderHeight
   );
   const firstPageHeroTop = firstPageHeaderBottom + mm(8);
-  const firstPagePreparedRows = buildPreparedLineItemRows(invoice.lineItems, 1, invoiceLanguage);
   const firstPageTableTop = firstPageHeroTop + heroBlockHeight;
-  const firstPageTableHeight =
-    TABLE_HEADER_HEIGHT + firstPagePreparedRows.reduce((sum, row) => sum + row.rowHeight, 0);
-  const firstPageTotalsTop = firstPageTableTop + firstPageTableHeight + mm(8);
   const firstPageTotalsHeight =
     mm(taxAmount > 0 ? 22 : 16) +
     (totals.discountAmount > 0 ? mm(6) : 0) +
     (amountDue !== totalAmountDue ? mm(9) : 0);
-  const firstPageClosingHeight = measureMessageHeight(closingLines);
-  const firstPageTotalsBottom = firstPageTotalsTop + firstPageTotalsHeight;
+  const closingHeight = measureMessageHeight(closingLines);
+  const paymentNoteHeight = measureNoteBoxHeight(effectivePaymentNote);
   const pageContentBottomLimit = A4_PAGE_HEIGHT - PAGE_BOTTOM_MARGIN;
-  const basePages = paginateWithoutQr(invoice.lineItems);
-  const forceLineItemContinuation =
-    basePages.length === 1 && invoice.lineItems.length > 1 && firstPageTotalsBottom + mm(6) > pageContentBottomLimit;
-  const candidatePages =
-    forceLineItemContinuation && basePages.length === 1
-      ? [invoice.lineItems.slice(0, -1), invoice.lineItems.slice(-1)]
-      : basePages;
+  const totalsReservedHeight = TABLE_TO_TOTALS_GAP + firstPageTotalsHeight + CONTENT_BOTTOM_SAFETY_GAP;
+  const closingReservedHeight =
+    TABLE_TO_TOTALS_GAP +
+    firstPageTotalsHeight +
+    TOTALS_TO_CLOSING_GAP +
+    closingHeight +
+    (effectivePaymentNote ? CLOSING_TO_NOTE_GAP + paymentNoteHeight : 0) +
+    CONTENT_BOTTOM_SAFETY_GAP;
+  const basePages = paginateLineItemsByHeight(
+    invoice.lineItems,
+    invoiceLanguage,
+    firstPageTableTop,
+    pageContentBottomLimit
+  );
+  const pagesWithClosing = reserveSpaceOnLastPage(
+    basePages,
+    invoiceLanguage,
+    firstPageTableTop,
+    pageContentBottomLimit,
+    closingReservedHeight
+  );
+  const pagesWithTotalsOnly = pagesWithClosing.fits
+    ? pagesWithClosing
+    : reserveSpaceOnLastPage(
+        basePages,
+        invoiceLanguage,
+        firstPageTableTop,
+        pageContentBottomLimit,
+        totalsReservedHeight
+      );
+  const standaloneClosingPage = !pagesWithClosing.fits;
+  const candidatePages = pagesWithClosing.fits ? pagesWithClosing.pages : pagesWithTotalsOnly.pages;
   const candidateTotalsPageIndex = candidatePages.length - 1;
-  const candidateTotalsStartIndex = candidatePages
-    .slice(0, candidateTotalsPageIndex)
-    .reduce((sum, pageItems) => sum + pageItems.length, 1);
-  const candidateTotalsRows = buildPreparedLineItemRows(
+  const candidateTotalsStartIndex = getPageStartIndex(candidatePages, candidateTotalsPageIndex);
+  const candidateTotalsTableTop = getTableTopForPage(candidateTotalsPageIndex, firstPageTableTop);
+  const candidateTotalsTableHeight = measureLineItemsTableHeight(
     candidatePages[candidateTotalsPageIndex] ?? [],
     candidateTotalsStartIndex,
     invoiceLanguage
   );
-  const candidateTotalsHeroTop =
-    candidateTotalsPageIndex === 0 ? firstPageHeroTop : PAGE_TOP_MARGIN;
-  const candidateTotalsTableTop = candidateTotalsHeroTop + mm(24);
-  const candidateTotalsTableHeight =
-    TABLE_HEADER_HEIGHT + candidateTotalsRows.reduce((sum, row) => sum + row.rowHeight, 0);
-  const candidateTotalsTop = candidateTotalsTableTop + candidateTotalsTableHeight + mm(8);
+  const candidateTotalsTop = candidateTotalsTableTop + candidateTotalsTableHeight + TABLE_TO_TOTALS_GAP;
   const candidateTotalsBottom = candidateTotalsTop + firstPageTotalsHeight;
-  const candidateClosingTop = candidateTotalsBottom + mm(9);
-  const candidatePaymentNoteTop = candidateClosingTop + firstPageClosingHeight + mm(7);
+  const candidateClosingTop = candidateTotalsBottom + TOTALS_TO_CLOSING_GAP;
+  const candidatePaymentNoteTop = candidateClosingTop + closingHeight + CLOSING_TO_NOTE_GAP;
   const candidateContentBottom = Math.max(
     candidateTotalsTableTop + candidateTotalsTableHeight,
     candidateTotalsBottom,
-    candidateClosingTop + firstPageClosingHeight,
-    effectivePaymentNote ? candidatePaymentNoteTop + measureNoteBoxHeight(effectivePaymentNote) : 0
+    standaloneClosingPage ? 0 : candidateClosingTop + closingHeight,
+    !standaloneClosingPage && effectivePaymentNote ? candidatePaymentNoteTop + paymentNoteHeight : 0
   );
   const qrTopOnSharedPage = A4_PAGE_HEIGHT - PAGE_BOTTOM_MARGIN - QR_BILL_TOTAL_SPACE;
-  const forceStandaloneClosingPage = candidateContentBottom + mm(6) > pageContentBottomLimit;
   const allowQrOnFirstPage =
-    shouldRenderQRSection && !forceStandaloneClosingPage && candidateContentBottom + mm(6) <= qrTopOnSharedPage;
-  const { pages, qrPageIndex, totalsPageIndex, closingPageIndex, standaloneClosingPage, standaloneQrPage } = paginateLineItems(
-    invoice.lineItems,
-    shouldRenderQRSection,
-    allowQrOnFirstPage,
-    forceLineItemContinuation,
-    forceStandaloneClosingPage
-  );
+    shouldRenderQRSection &&
+    !standaloneClosingPage &&
+    candidatePages.length === 1 &&
+    candidateContentBottom + CONTENT_BOTTOM_SAFETY_GAP <= qrTopOnSharedPage;
+  const pages = candidatePages;
+  const qrPageIndex = allowQrOnFirstPage ? 0 : null;
+  const totalsPageIndex = pages.length - 1;
+  const closingPageIndex = standaloneClosingPage ? null : totalsPageIndex;
+  const standaloneQrPage = shouldRenderQRSection && !allowQrOnFirstPage;
   const pdfTitle = buildInvoicePdfFilename(invoice.invoiceNumber).replace(/\.pdf$/i, "");
   const renderTotalsBlock = () => (
     <View style={styles.totalsBox}>
@@ -1280,51 +1324,51 @@ const InvoiceDocument = ({
             ) : null}
 
             <View style={[styles.fixedContentFlowBlock, { top: tableTop }]} wrap={false}>
-              <View style={styles.fixedTableHeader}>
-                <View style={[styles.fixedTableHeaderCell, styles.fixedCellPos]}>
-                  <Text style={styles.fixedTableHeaderText}>{strings.position}</Text>
-                </View>
-                <View style={[styles.fixedTableHeaderCell, styles.fixedCellDesc]}>
-                  <Text style={styles.fixedTableHeaderText}>{strings.description}</Text>
-                </View>
-                <View style={[styles.fixedTableHeaderCell, styles.fixedCellQty]}>
-                  <Text style={[styles.fixedTableHeaderText, styles.fixedTableHeaderTextRight]}>{strings.quantity}</Text>
-                </View>
-                <View style={[styles.fixedTableHeaderCell, styles.fixedCellUnit]}>
-                  <Text style={[styles.fixedTableHeaderText, styles.fixedTableHeaderTextRight]}>{strings.unitPrice}</Text>
-                </View>
-                <View style={[styles.fixedTableHeaderCell, styles.fixedCellTotal]}>
-                  <Text style={[styles.fixedTableHeaderText, styles.fixedTableHeaderTextRight]}>{strings.amount}</Text>
-                </View>
-              </View>
+              {preparedRows.length > 0 ? (
+                <>
+                  <View style={styles.fixedTableHeader}>
+                    <View style={[styles.fixedTableHeaderCell, styles.fixedCellPos]}>
+                      <Text style={styles.fixedTableHeaderText}>{strings.position}</Text>
+                    </View>
+                    <View style={[styles.fixedTableHeaderCell, styles.fixedCellDesc]}>
+                      <Text style={styles.fixedTableHeaderText}>{strings.description}</Text>
+                    </View>
+                    <View style={[styles.fixedTableHeaderCell, styles.fixedCellQty]}>
+                      <Text style={[styles.fixedTableHeaderText, styles.fixedTableHeaderTextRight]}>{strings.quantity}</Text>
+                    </View>
+                    <View style={[styles.fixedTableHeaderCell, styles.fixedCellUnit]}>
+                      <Text style={[styles.fixedTableHeaderText, styles.fixedTableHeaderTextRight]}>{strings.unitPrice}</Text>
+                    </View>
+                    <View style={[styles.fixedTableHeaderCell, styles.fixedCellTotal]}>
+                      <Text style={[styles.fixedTableHeaderText, styles.fixedTableHeaderTextRight]}>{strings.amount}</Text>
+                    </View>
+                  </View>
 
-              {preparedRows.map((row) => (
-                <View
-                  key={row.id}
-                  style={[
-                    styles.fixedTableRow,
-                    { minHeight: row.rowHeight },
-                    row.isTerminalRow ? {} : { borderBottomWidth: 0, paddingBottom: mm(0.8) },
-                  ]}
-                  wrap={false}
-                >
-                  <View style={styles.fixedCellPos}>
-                    <Text style={styles.fixedPosText}>{row.indexLabel}</Text>
-                  </View>
-                  <View style={styles.fixedCellDesc}>
-                    <Text style={styles.fixedDescriptionText}>{row.descriptionText}</Text>
-                  </View>
-                  <View style={styles.fixedCellQty}>
-                    <Text style={styles.fixedNumericText}>{row.quantityText}</Text>
-                  </View>
-                  <View style={styles.fixedCellUnit}>
-                    <Text style={styles.fixedNumericText}>{row.unitPriceText}</Text>
-                  </View>
-                  <View style={styles.fixedCellTotal}>
-                    <Text style={styles.fixedNumericText}>{row.amountText}</Text>
-                  </View>
-                </View>
-              ))}
+                  {preparedRows.map((row) => (
+                    <View
+                      key={row.id}
+                      style={[styles.fixedTableRow, { minHeight: row.rowHeight }]}
+                      wrap={false}
+                    >
+                      <View style={styles.fixedCellPos}>
+                        <Text style={styles.fixedPosText}>{row.indexLabel}</Text>
+                      </View>
+                      <View style={styles.fixedCellDesc}>
+                        <Text style={styles.fixedDescriptionText}>{row.descriptionText}</Text>
+                      </View>
+                      <View style={styles.fixedCellQty}>
+                        <Text style={styles.fixedNumericText}>{row.quantityText}</Text>
+                      </View>
+                      <View style={styles.fixedCellUnit}>
+                        <Text style={styles.fixedNumericText}>{row.unitPriceText}</Text>
+                      </View>
+                      <View style={styles.fixedCellTotal}>
+                        <Text style={styles.fixedNumericText}>{row.amountText}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </>
+              ) : null}
 
               {shouldRenderTotalsSection ? renderTotalsBlock() : null}
               {shouldRenderClosingSections ? renderClosingBlocks(`invoice-page-${pageIndex}`) : null}
