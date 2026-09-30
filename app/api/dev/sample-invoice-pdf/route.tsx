@@ -45,6 +45,8 @@ export async function GET(request: Request) {
       companyName: "Sample Client AG",
       contactName: "Michaela Example",
       email: "client@example.com",
+      invoiceCcEmails: null,
+      sendRemindersToCc: false,
       phone: null,
       address: "Bahnhofstrasse 10\n8001 Zurich",
       street: "Bahnhofstrasse 10",

@@ -61,6 +61,8 @@ export interface ClientSummary {
   companyName: string | null;
   contactName: string | null;
   email: string | null;
+  invoiceCcEmails?: string | null;
+  sendRemindersToCc?: boolean;
   phone?: string | null;
   address: string;
   street?: string | null;

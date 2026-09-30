@@ -10,6 +10,7 @@ import type { MonthlyReportMetrics } from "@/lib/types";
 
 type SendInvoiceEmailInput = {
   to: string;
+  cc?: string[];
   businessName: string;
   recipientName?: string | null;
   invoiceNumber: string;
@@ -40,6 +41,7 @@ export type InvoiceReminderKind =
 
 type SendInvoiceReminderEmailInput = {
   to: string;
+  cc?: string[];
   businessName: string;
   recipientName?: string | null;
   invoiceNumber: string;
@@ -56,6 +58,7 @@ type SendInvoiceReminderEmailInput = {
 
 type SendManualInvoiceReminderEmailInput = {
   to: string;
+  cc?: string[];
   businessName: string;
   recipientName?: string | null;
   invoiceNumber: string;
@@ -189,6 +192,7 @@ function getLegalEmailLinks() {
 
 export async function sendInvoiceEmail({
   to,
+  cc = [],
   businessName,
   recipientName,
   invoiceNumber,
@@ -229,6 +233,7 @@ export async function sendInvoiceEmail({
     from,
     replyTo,
     to,
+    ...(cc.length > 0 ? { cc } : {}),
     subject: `${businessName} - Invoice ${invoiceNumber}`,
     text: `${greetingLine}
 
@@ -307,6 +312,7 @@ ${privacyUrl}
   if (result.error) {
     console.error("[email] Resend failed", {
       to,
+      cc,
       businessName,
       invoiceNumber,
       totalAmount,
@@ -320,6 +326,7 @@ ${privacyUrl}
 
   console.log("[email] Resend email sent", {
     to,
+    cc,
     businessName,
     invoiceNumber,
     totalAmount,
@@ -334,6 +341,7 @@ ${privacyUrl}
 
 export async function sendInvoiceReminderEmail({
   to,
+  cc = [],
   businessName,
   recipientName,
   invoiceNumber,
@@ -387,6 +395,7 @@ export async function sendInvoiceReminderEmail({
     from,
     replyTo,
     to,
+    ...(cc.length > 0 ? { cc } : {}),
     subject,
     text: `${greetingLine}
 
@@ -448,6 +457,7 @@ ${privacyUrl}`,
   if (result.error) {
     console.error("[email] Resend reminder failed", {
       to,
+      cc,
       businessName,
       invoiceNumber,
       totalAmount,
@@ -461,6 +471,7 @@ ${privacyUrl}`,
 
   console.log("[email] Resend reminder email sent", {
     to,
+    cc,
     businessName,
     invoiceNumber,
     totalAmount,
@@ -475,6 +486,7 @@ ${privacyUrl}`,
 
 export async function sendManualInvoiceReminderEmail({
   to,
+  cc = [],
   businessName,
   recipientName,
   invoiceNumber,
@@ -524,6 +536,7 @@ export async function sendManualInvoiceReminderEmail({
     from,
     replyTo,
     to,
+    ...(cc.length > 0 ? { cc } : {}),
     subject: `${businessName} - Reminder for invoice ${invoiceNumber}`,
     text: `${greetingLine}
 

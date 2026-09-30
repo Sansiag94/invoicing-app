@@ -16,6 +16,7 @@ import {
 } from "@/lib/cronAuth";
 import { logInvoiceEvent } from "@/lib/invoiceActivity";
 import { deliverInvoiceEmail } from "@/lib/invoiceDelivery";
+import { parseEmailRecipientList } from "@/lib/emailRecipients";
 
 export const runtime = "nodejs";
 
@@ -57,6 +58,8 @@ type ReminderCandidate = {
   clientCompanyName: string | null;
   clientContactName: string | null;
   clientEmail: string | null;
+  clientInvoiceCcEmails: string | null;
+  clientSendRemindersToCc: boolean;
 };
 
 function getErrorName(error: unknown): string {
@@ -93,7 +96,9 @@ async function findReminderCandidates(
       b."replyToEmail" AS "businessReplyToEmail",
       c."companyName" AS "clientCompanyName",
       c."contactName" AS "clientContactName",
-      c."email" AS "clientEmail"
+      c."email" AS "clientEmail",
+      c."invoiceCcEmails" AS "clientInvoiceCcEmails",
+      c."sendRemindersToCc" AS "clientSendRemindersToCc"
     FROM "Invoice" i
     INNER JOIN "Business" b ON b."uuid" = i."businessId"
     INNER JOIN "Client" c ON c."uuid" = i."clientId"
@@ -120,7 +125,9 @@ async function findReminderCandidates(
       b."replyToEmail",
       c."companyName",
       c."contactName",
-      c."email"
+      c."email",
+      c."invoiceCcEmails",
+      c."sendRemindersToCc"
     HAVING i."totalAmount" - COALESCE(SUM(CASE WHEN p."status" IN ('manual_paid', 'paid', 'succeeded') THEN p."amount" ELSE 0 END), 0) > 0.005
   `;
 }
@@ -228,8 +235,14 @@ async function processReminderBatch(
         invoiceSenderType: candidate.businessInvoiceSenderType,
       });
       const amountDue = Math.max(0, candidate.totalAmount - candidate.paidAmount);
+      const ccRecipients = candidate.clientSendRemindersToCc
+        ? parseEmailRecipientList(candidate.clientInvoiceCcEmails).filter(
+            (email) => email !== clientEmail.toLowerCase()
+          )
+        : [];
       await sendInvoiceReminderEmail({
         to: clientEmail,
+        cc: ccRecipients,
         businessName: businessDisplayName,
         recipientName,
         invoiceNumber,
@@ -248,7 +261,9 @@ async function processReminderBatch(
           invoiceId: candidate.id,
           type: "reminder_sent",
           actor: "System",
-          details: `Scheduled reminder sent (${reminderType})`,
+          details: ccRecipients.length > 0
+            ? `Scheduled reminder sent (${reminderType}) to ${clientEmail}; cc ${ccRecipients.join(", ")}`
+            : `Scheduled reminder sent (${reminderType}) to ${clientEmail}`,
         });
       } catch (error) {
         console.error("[invoice-reminders] Reminder sent but event logging failed", {

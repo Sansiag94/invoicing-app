@@ -86,6 +86,8 @@ model Client {
   companyName String?   // Optional: For companies
   contactName String?   // Optional: For individual contacts
   email       String?
+  invoiceCcEmails String?
+  sendRemindersToCc Boolean @default(false)
   phone       String?
   address     String
   street      String?

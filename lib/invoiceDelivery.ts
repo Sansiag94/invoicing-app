@@ -21,6 +21,7 @@ import { getInvoiceAmountDue, getOpenInvoiceStatus } from "@/lib/invoiceStatus";
 import { assertBusinessCanIssueInvoice } from "@/lib/billing";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getInvoiceVatConfigurationError } from "@/lib/vat";
+import { parseEmailRecipientList } from "@/lib/emailRecipients";
 
 type BusinessInvoiceEmailDefaults = {
   replyToEmail: string | null;
@@ -179,6 +180,11 @@ export async function deliverInvoiceEmail(input: {
 
   const clientEmail = existingInvoice.client.email?.trim() || null;
   const recipientEmail = input.overrideRecipientEmail?.trim() || clientEmail;
+  const ccRecipients = input.overrideRecipientEmail
+    ? []
+    : parseEmailRecipientList(existingInvoice.client.invoiceCcEmails).filter(
+        (email) => email !== recipientEmail?.trim().toLowerCase()
+      );
 
   if (markAsSent && !clientEmail) {
     console.warn("[invoice-send] Client email missing", { invoiceId: existingInvoice.id });
@@ -287,6 +293,7 @@ export async function deliverInvoiceEmail(input: {
   const invoiceLink = buildPublicInvoiceLink(publicToken, input.requestUrl);
   console.log("[invoice-send] Sending invoice email", {
     clientEmail,
+    ccRecipients,
     invoiceNumber: officialInvoiceNumber,
     invoiceLink,
   });
@@ -327,6 +334,7 @@ export async function deliverInvoiceEmail(input: {
 
   await sendInvoiceEmail({
     to: recipientEmail,
+    cc: ccRecipients,
     businessName: emailBusinessName,
     recipientName,
     invoiceNumber: officialInvoiceNumber,
@@ -381,7 +389,9 @@ export async function deliverInvoiceEmail(input: {
       invoiceId: existingInvoice.id,
       type: "sent",
       actor: input.actor,
-      details: `Invoice ${officialInvoiceNumber} emailed to ${clientEmail}`,
+      details: ccRecipients.length > 0
+        ? `Invoice ${officialInvoiceNumber} emailed to ${clientEmail}; cc ${ccRecipients.join(", ")}`
+        : `Invoice ${officialInvoiceNumber} emailed to ${clientEmail}`,
     });
   } else {
     await logInvoiceEvent({

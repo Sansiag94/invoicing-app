@@ -6,6 +6,12 @@ import Link from "next/link";
 import { buildAddressString } from "@/lib/address";
 import { parsePostalAddress } from "@/lib/invoice";
 import { isSupportedCountry } from "@/lib/countries";
+import {
+  getInvalidEmailRecipients,
+  MAX_ADDITIONAL_INVOICE_RECIPIENTS,
+  normalizeAdditionalInvoiceRecipients,
+  parseEmailRecipientList,
+} from "@/lib/emailRecipients";
 import { DEFAULT_INVOICE_LANGUAGE, INVOICE_LANGUAGE_OPTIONS, getInvoiceLanguageLabel } from "@/lib/invoiceLanguage";
 import { ClientDetails, PortfolioItemRecord, UnbilledWorkItemRecord } from "@/lib/types";
 import { isValidEmail } from "@/lib/validation";
@@ -105,6 +111,8 @@ export default function ClientDetailPage() {
   const [companyName, setCompanyName] = useState("");
   const [contactName, setContactName] = useState("");
   const [email, setEmail] = useState("");
+  const [invoiceCcEmails, setInvoiceCcEmails] = useState("");
+  const [sendRemindersToCc, setSendRemindersToCc] = useState(false);
   const [phone, setPhone] = useState("");
   const [street, setStreet] = useState("");
   const [postalCode, setPostalCode] = useState("");
@@ -143,6 +151,8 @@ export default function ClientDetailPage() {
             setCompanyName(safeClient.companyName ?? "");
             setContactName(safeClient.contactName ?? "");
             setEmail(safeClient.email ?? "");
+            setInvoiceCcEmails(safeClient.invoiceCcEmails ?? "");
+            setSendRemindersToCc(Boolean(safeClient.sendRemindersToCc));
             setPhone(safeClient.phone ?? "");
             setStreet(safeClient.street ?? parsedAddress.street ?? "");
             setPostalCode(safeClient.postalCode ?? parsedAddress.postalCode ?? "");
@@ -231,6 +241,26 @@ export default function ClientDetailPage() {
       return;
     }
 
+    const invalidInvoiceCcEmails = getInvalidEmailRecipients(invoiceCcEmails);
+    if (invalidInvoiceCcEmails.length > 0) {
+      toast({
+        title: "Invalid additional recipient",
+        description: `${invalidInvoiceCcEmails[0]} is not a valid email address.`,
+        variant: "error",
+      });
+      return;
+    }
+
+    const additionalInvoiceRecipients = normalizeAdditionalInvoiceRecipients(invoiceCcEmails, [email]);
+    if (additionalInvoiceRecipients.length > MAX_ADDITIONAL_INVOICE_RECIPIENTS) {
+      toast({
+        title: "Too many additional recipients",
+        description: `Add up to ${MAX_ADDITIONAL_INVOICE_RECIPIENTS} additional invoice recipients.`,
+        variant: "error",
+      });
+      return;
+    }
+
     if (!isSupportedCountry(country)) {
       toast({
         title: "Invalid country",
@@ -252,6 +282,8 @@ export default function ClientDetailPage() {
           companyName,
           contactName,
           email,
+          invoiceCcEmails,
+          sendRemindersToCc,
           phone,
           address: buildAddressString({ street, postalCode, city }),
           street,
@@ -299,6 +331,8 @@ export default function ClientDetailPage() {
     setCompanyName(client.companyName ?? "");
     setContactName(client.contactName ?? "");
     setEmail(client.email ?? "");
+    setInvoiceCcEmails(client.invoiceCcEmails ?? "");
+    setSendRemindersToCc(Boolean(client.sendRemindersToCc));
     setPhone(client.phone ?? "");
     const parsedAddress = parsePostalAddress(client.address ?? "", client.country ?? "");
     setStreet(client.street ?? parsedAddress.street ?? "");
@@ -643,6 +677,7 @@ export default function ClientDetailPage() {
   const selectedWorkItems = unbilledItems.filter((item) => selectedWorkItemIds.includes(item.id));
   const selectedWorkTotal = selectedWorkItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
   const unbilledTotal = unbilledItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+  const additionalInvoiceRecipients = parseEmailRecipientList(client.invoiceCcEmails);
   const allUnbilledSelected =
     unbilledItems.length > 0 && unbilledItems.every((item) => selectedWorkItemIds.includes(item.id));
 
@@ -722,6 +757,23 @@ export default function ClientDetailPage() {
                   Email sending and payment reminders are disabled for this client until an email is added.
                 </p>
               ) : null}
+            </div>
+            <div>
+              <p className="text-xs uppercase tracking-wide text-slate-500">Additional invoice recipients</p>
+              {additionalInvoiceRecipients.length > 0 ? (
+                <div className="space-y-1">
+                  {additionalInvoiceRecipients.map((recipient) => (
+                    <p key={recipient} className="font-medium text-slate-900">{recipient}</p>
+                  ))}
+                  <p className="text-xs leading-5 text-slate-500">
+                    {client.sendRemindersToCc
+                      ? "Invoice emails and payment reminders are copied to these recipients."
+                      : "Only invoice emails are copied to these recipients."}
+                  </p>
+                </div>
+              ) : (
+                <p className="font-medium text-slate-900">-</p>
+              )}
             </div>
             <div>
               <p className="text-xs uppercase tracking-wide text-slate-500">Phone</p>
@@ -823,6 +875,19 @@ export default function ClientDetailPage() {
                 </p>
               </div>
               <div className="space-y-2">
+                <Label htmlFor="invoiceCcEmails">Additional invoice recipients</Label>
+                <Textarea
+                  id="invoiceCcEmails"
+                  rows={3}
+                  value={invoiceCcEmails}
+                  onChange={(event) => setInvoiceCcEmails(event.target.value)}
+                  placeholder="Optional. One email per line."
+                />
+                <p className="text-xs leading-5 text-slate-500">
+                  These addresses are copied on invoice emails. Separate multiple emails with commas or new lines.
+                </p>
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="phone">Phone</Label>
                 <Input
                   id="phone"
@@ -832,6 +897,22 @@ export default function ClientDetailPage() {
                   placeholder="Optional"
                 />
               </div>
+              <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 md:col-span-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                  checked={sendRemindersToCc}
+                  onChange={(event) => setSendRemindersToCc(event.target.checked)}
+                />
+                <span>
+                  <span className="block font-medium text-slate-900">
+                    Also CC these recipients on payment reminders
+                  </span>
+                  <span className="mt-1 block text-slate-500">
+                    Leave this off if the extra address should receive only the invoice, not overdue reminders.
+                  </span>
+                </span>
+              </label>
               <div className="space-y-2">
                 <Label htmlFor="country">Country</Label>
                 <CountryCombobox

@@ -6,6 +6,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronUp, Download, Upload, UserPlus } from "lucide-react";
 import { buildAddressString } from "@/lib/address";
 import { isSupportedCountry } from "@/lib/countries";
+import {
+  getInvalidEmailRecipients,
+  MAX_ADDITIONAL_INVOICE_RECIPIENTS,
+  normalizeAdditionalInvoiceRecipients,
+} from "@/lib/emailRecipients";
 import { DEFAULT_INVOICE_LANGUAGE, INVOICE_LANGUAGE_OPTIONS, getInvoiceLanguageLabel } from "@/lib/invoiceLanguage";
 import { ClientImportResult, ClientSummary } from "@/lib/types";
 import { isValidEmail } from "@/lib/validation";
@@ -18,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 
 function getClientDisplayName(client: ClientSummary): string {
@@ -88,6 +94,8 @@ function ClientsPageContent() {
   const [companyName, setCompanyName] = useState("");
   const [contactName, setContactName] = useState("");
   const [email, setEmail] = useState("");
+  const [invoiceCcEmails, setInvoiceCcEmails] = useState("");
+  const [sendRemindersToCc, setSendRemindersToCc] = useState(false);
   const [phone, setPhone] = useState("");
   const [street, setStreet] = useState("");
   const [postalCode, setPostalCode] = useState("");
@@ -171,6 +179,26 @@ function ClientsPageContent() {
       return;
     }
 
+    const invalidInvoiceCcEmails = getInvalidEmailRecipients(invoiceCcEmails);
+    if (invalidInvoiceCcEmails.length > 0) {
+      toast({
+        title: "Invalid additional recipient",
+        description: `${invalidInvoiceCcEmails[0]} is not a valid email address.`,
+        variant: "error",
+      });
+      return;
+    }
+
+    const additionalInvoiceRecipients = normalizeAdditionalInvoiceRecipients(invoiceCcEmails, [email]);
+    if (additionalInvoiceRecipients.length > MAX_ADDITIONAL_INVOICE_RECIPIENTS) {
+      toast({
+        title: "Too many additional recipients",
+        description: `Add up to ${MAX_ADDITIONAL_INVOICE_RECIPIENTS} additional invoice recipients.`,
+        variant: "error",
+      });
+      return;
+    }
+
     if (!isSupportedCountry(country)) {
       toast({
         title: "Invalid country",
@@ -192,6 +220,8 @@ function ClientsPageContent() {
           companyName,
           contactName,
           email,
+          invoiceCcEmails,
+          sendRemindersToCc,
           phone,
           address: buildAddressString({ street, postalCode, city }),
           street,
@@ -218,6 +248,8 @@ function ClientsPageContent() {
       setCompanyName("");
       setContactName("");
       setEmail("");
+      setInvoiceCcEmails("");
+      setSendRemindersToCc(false);
       setPhone("");
       setStreet("");
       setPostalCode("");
@@ -429,6 +461,19 @@ function ClientsPageContent() {
                 </p>
               </div>
               <div className="space-y-2">
+                <Label htmlFor="invoiceCcEmails">Additional invoice recipients</Label>
+                <Textarea
+                  id="invoiceCcEmails"
+                  rows={3}
+                  value={invoiceCcEmails}
+                  onChange={(event) => setInvoiceCcEmails(event.target.value)}
+                  placeholder="Optional. One email per line."
+                />
+                <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+                  These addresses are copied on invoice emails. Separate multiple emails with commas or new lines.
+                </p>
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="phone">Phone</Label>
                 <Input
                   id="phone"
@@ -438,6 +483,22 @@ function ClientsPageContent() {
                   placeholder="Optional"
                 />
               </div>
+              <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 md:col-span-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                  checked={sendRemindersToCc}
+                  onChange={(event) => setSendRemindersToCc(event.target.checked)}
+                />
+                <span>
+                  <span className="block font-medium text-slate-900 dark:text-slate-100">
+                    Also CC these recipients on payment reminders
+                  </span>
+                  <span className="mt-1 block text-slate-500 dark:text-slate-400">
+                    Leave this off if the extra address should receive only the invoice, not overdue reminders.
+                  </span>
+                </span>
+              </label>
               <div className="space-y-2">
                 <Label htmlFor="street">Street</Label>
                 <Input id="street" value={street} onChange={(event) => setStreet(event.target.value)} required />

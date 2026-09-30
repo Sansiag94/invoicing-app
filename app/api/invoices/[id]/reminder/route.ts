@@ -14,6 +14,7 @@ import { calculateInvoiceTotals } from "@/lib/invoice";
 import { isCollectibleInvoiceStatus } from "@/lib/invoiceStatus";
 import { logInvoiceEvent } from "@/lib/invoiceActivity";
 import { getOutstandingInvoiceAmount, getSettledPaymentAmount } from "@/lib/payments";
+import { parseEmailRecipientList } from "@/lib/emailRecipients";
 import {
   assertRateLimit,
   buildRateLimitIdentifier,
@@ -95,6 +96,11 @@ export async function POST(
     if (!clientEmail) {
       return apiError("This client has no email address. Add an email to the client before sending reminders.", 400);
     }
+    const ccRecipients = invoice.client.sendRemindersToCc
+      ? parseEmailRecipientList(invoice.client.invoiceCcEmails).filter(
+          (email) => email !== clientEmail.toLowerCase()
+        )
+      : [];
 
     let publicToken = invoice.publicToken;
     if (!publicToken) {
@@ -136,6 +142,7 @@ export async function POST(
 
     await sendManualInvoiceReminderEmail({
       to: clientEmail,
+      cc: ccRecipients,
       businessName: emailBusinessName,
       recipientName,
       invoiceNumber: invoice.invoiceNumber,
@@ -159,7 +166,9 @@ export async function POST(
       invoiceId: invoice.id,
       type: "reminder_sent",
       actor: user.email ?? "User",
-      details: `Reminder emailed to ${clientEmail}`,
+      details: ccRecipients.length > 0
+        ? `Reminder emailed to ${clientEmail}; cc ${ccRecipients.join(", ")}`
+        : `Reminder emailed to ${clientEmail}`,
     });
 
     return NextResponse.json({ message: "Reminder sent" });

@@ -4,6 +4,12 @@ import prisma from "@/lib/prisma";
 import { getAuthenticatedUser, isAuthenticationError } from "@/lib/auth";
 import { withStructuredAddress } from "@/lib/address";
 import { isSupportedCountry } from "@/lib/countries";
+import {
+  getInvalidEmailRecipients,
+  MAX_ADDITIONAL_INVOICE_RECIPIENTS,
+  normalizeAdditionalInvoiceRecipients,
+  serializeEmailRecipientList,
+} from "@/lib/emailRecipients";
 import { isSupportedInvoiceCurrency, normalizeInvoiceCurrency } from "@/lib/invoice";
 import { isSupportedInvoiceLanguage, normalizeInvoiceLanguage } from "@/lib/invoiceLanguage";
 import { toUnbilledWorkItemRecord } from "@/lib/unbilledWork";
@@ -23,6 +29,8 @@ type UpdateClientBody = {
   vatNumber?: unknown;
   defaultInvoiceMessage?: unknown;
   preferredInvoiceCurrency?: unknown;
+  invoiceCcEmails?: unknown;
+  sendRemindersToCc?: unknown;
 };
 
 function asString(value: unknown): string | null {
@@ -127,6 +135,8 @@ export async function PATCH(
     const vatNumber = asString(body.vatNumber);
     const defaultInvoiceMessage = asString(body.defaultInvoiceMessage);
     const preferredInvoiceCurrencyCandidate = asString(body.preferredInvoiceCurrency);
+    const invoiceCcEmailsInput = asString(body.invoiceCcEmails);
+    const invalidInvoiceCcEmails = getInvalidEmailRecipients(invoiceCcEmailsInput);
     const structuredAddress = withStructuredAddress({
       address: asString(body.address),
       street: asString(body.street),
@@ -144,6 +154,18 @@ export async function PATCH(
 
     if (email && !isValidEmail(email)) {
       return apiError("Invalid email address", 400);
+    }
+
+    if (invalidInvoiceCcEmails.length > 0) {
+      return apiError(`Invalid additional invoice recipient: ${invalidInvoiceCcEmails[0]}`, 400);
+    }
+
+    const invoiceCcRecipients = normalizeAdditionalInvoiceRecipients(invoiceCcEmailsInput, [email]);
+    if (invoiceCcRecipients.length > MAX_ADDITIONAL_INVOICE_RECIPIENTS) {
+      return apiError(
+        `Add up to ${MAX_ADDITIONAL_INVOICE_RECIPIENTS} additional invoice recipients.`,
+        400
+      );
     }
 
     if (language && !isSupportedInvoiceLanguage(language)) {
@@ -177,6 +199,8 @@ export async function PATCH(
         vatNumber,
         defaultInvoiceMessage,
         preferredInvoiceCurrency: normalizeInvoiceCurrency(preferredInvoiceCurrencyCandidate?.toUpperCase(), "CHF"),
+        invoiceCcEmails: serializeEmailRecipientList(invoiceCcRecipients),
+        sendRemindersToCc: invoiceCcRecipients.length > 0 && body.sendRemindersToCc === true,
       },
       include: {
         invoices: {
