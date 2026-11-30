@@ -16,6 +16,9 @@ import { buildVerifyEmailPath, isEmailConfirmationRequiredMessage } from "@/lib/
 import { prefetchPrivatePageData } from "@/utils/prefetchPageData";
 import { disableClarityTracking, isClarityMarketingPath } from "@/utils/clarityPrivacy";
 import { ensureSupabaseSessionRestored, isClientLogoutInProgress, startClientLogout, supabase } from "@/utils/supabase";
+import { ensureWorkspaceSetup } from "@/utils/workspaceSetup";
+import { Button } from "@/components/ui/button";
+import { RefreshCw } from "lucide-react";
 
 type AppFrameProps = {
   children: ReactNode;
@@ -74,6 +77,8 @@ export default function AppFrame({ children }: AppFrameProps) {
   });
   const [businessBrand, setBusinessBrand] = useState<ShellBusinessBrand | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>(hideShell ? "authenticated" : "checking");
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const mobileSidebarOpen =
     mobileSidebarState.open && mobileSidebarState.pathname === pathname;
 
@@ -90,6 +95,8 @@ export default function AppFrame({ children }: AppFrameProps) {
 
     let mounted = true;
     let unsubscribe = () => {};
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryCount = 0;
 
     async function getSessionWithGracePeriod() {
       await ensureSupabaseSessionRestored();
@@ -112,6 +119,7 @@ export default function AppFrame({ children }: AppFrameProps) {
     }
 
     function redirectToLogin(destination = "/login", options: { clearSession?: boolean } = {}) {
+      if (!mounted) return;
       setBusinessBrand(null);
       if (options.clearSession) {
         startClientLogout();
@@ -136,27 +144,15 @@ export default function AppFrame({ children }: AppFrameProps) {
     }
 
     async function ensureWorkspaceReady(session: Session) {
-      const response = await fetch("/api/create-user", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
-      });
+      const response = await ensureWorkspaceSetup(session);
+      if (!mounted) return false;
 
       if (response.ok) {
+        setSetupError(null);
         return true;
       }
 
-      let errorMessage = "Account setup failed.";
-      try {
-        const result = (await response.json()) as { error?: string };
-        errorMessage = result.error ?? errorMessage;
-      } catch {
-        // Keep the fallback message.
-      }
-
-      setBusinessBrand(null);
-      setAuthStatus("unauthenticated");
+      const errorMessage = response.error ?? "Unable to load your workspace.";
 
       if (isEmailConfirmationRequiredMessage(errorMessage)) {
         window.location.replace(buildVerifyEmailPath(session.user.email));
@@ -170,10 +166,23 @@ export default function AppFrame({ children }: AppFrameProps) {
         return false;
       }
 
-      console.error("Unable to initialize workspace:", errorMessage);
-      await startClientLogout();
-      void clearPwaAppCache();
-      window.location.replace(`/login?setup=failed`);
+      if (response.status === 401) {
+        redirectToLogin("/login", { clearSession: true });
+        return false;
+      }
+
+      setSetupError(response.retryAt
+        ? "Your workspace is temporarily unavailable. You are still signed in. Please try again shortly."
+        : errorMessage);
+      if (response.retryAt && retryCount < 3 && !retryTimer) {
+        retryCount += 1;
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          void initializeAuthState().catch(() => {
+            if (mounted) setSetupError("Unable to connect. Please try again.");
+          });
+        }, Math.max(1000, response.retryAt - Date.now()));
+      }
       return false;
     }
 
@@ -204,6 +213,7 @@ export default function AppFrame({ children }: AppFrameProps) {
         redirectToLogin("/login");
       }
 
+      unsubscribe();
       const {
         data: { subscription },
       } = supabase.auth.onAuthStateChange((_event, nextSession) => {
@@ -213,7 +223,6 @@ export default function AppFrame({ children }: AppFrameProps) {
 
         if (!nextSession?.access_token) {
           setBusinessBrand(null);
-          setAuthStatus("checking");
           void getSessionWithGracePeriod().then((restoredSession) => {
             if (!mounted) {
               return;
@@ -238,6 +247,8 @@ export default function AppFrame({ children }: AppFrameProps) {
             }
 
             redirectToLogin("/login");
+          }).catch(() => {
+            if (mounted) setSetupError("Unable to connect. Please try again.");
           });
           return;
         }
@@ -268,18 +279,21 @@ export default function AppFrame({ children }: AppFrameProps) {
       };
     }
 
-    void initializeAuthState();
+    void initializeAuthState().catch(() => {
+      if (mounted) setSetupError("Unable to connect. You are still signed in. Please try again.");
+    });
 
     window.addEventListener(AUTH_REQUIRED_EVENT, handleAuthenticationRequired);
     window.addEventListener(EMAIL_VERIFICATION_REQUIRED_EVENT, handleEmailVerificationRequired);
 
     return () => {
       mounted = false;
+      clearTimeout(retryTimer);
       unsubscribe();
       window.removeEventListener(AUTH_REQUIRED_EVENT, handleAuthenticationRequired);
       window.removeEventListener(EMAIL_VERIFICATION_REQUIRED_EVENT, handleEmailVerificationRequired);
     };
-  }, [hideShell]);
+  }, [hideShell, retryAttempt]);
 
   useEffect(() => {
     if (hideShell || authStatus !== "authenticated") {
@@ -403,7 +417,12 @@ export default function AppFrame({ children }: AppFrameProps) {
       <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
         <main className="flex min-h-screen items-center justify-center px-4 py-6 md:px-8 md:py-8">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white px-6 py-8 text-center shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-            <p className="text-sm text-slate-500 dark:text-slate-400">Checking your session...</p>
+            <p role={setupError ? "alert" : "status"} className="text-sm text-slate-500 dark:text-slate-400">
+              {setupError ?? "Checking your session..."}
+            </p>
+            {setupError ? <Button className="mt-4" onClick={() => setRetryAttempt((value) => value + 1)}>
+              <RefreshCw className="mr-2 h-4 w-4" /> Retry
+            </Button> : null}
           </div>
         </main>
       </div>

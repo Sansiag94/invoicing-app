@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
+import { clearWorkspaceSetup } from "@/utils/workspaceSetup";
+import { resetAuthenticatedFetchCache } from "@/utils/authenticatedFetch";
 import {
   clearPersistedSession,
   ensureSupabaseSessionRestored,
@@ -16,6 +18,8 @@ export default function AuthBootstrap() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
+      resetAuthenticatedFetchCache();
+      if (_event === "SIGNED_OUT") clearWorkspaceSetup();
       if (session?.access_token) {
         syncSessionPersistence(session);
         return;

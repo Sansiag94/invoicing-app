@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import {
   getRememberSessionPreference,
   setRememberSession,
-  startClientLogout,
   supabase,
   syncSessionPersistence,
 } from "@/utils/supabase";
@@ -79,48 +78,10 @@ export default function LoginPage() {
 
       syncSessionPersistence(data.session);
 
-      const syncResponse = await fetch("/api/create-user", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-
-      if (!syncResponse.ok) {
-        let result: { error?: string } = {};
-        try {
-          result = (await syncResponse.json()) as { error?: string };
-        } catch {
-          result = {};
-        }
-        await startClientLogout();
-
-        if (isEmailConfirmationRequiredMessage(result?.error)) {
-          toast({
-            title: "Confirm your email first",
-            description: "Open the verification email, then log in again.",
-            variant: "info",
-          });
-          router.replace(buildVerifyEmailPath(email));
-          return;
-        }
-
-        if (syncResponse.status === 423) {
-          router.replace("/login?workspace=closed");
-        }
-
-        toast({
-          title: "Account setup failed",
-          description:
-            result?.error === "Server Error"
-              ? "Login worked, but the workspace could not be prepared. Please try again in a moment."
-              : result?.error ?? "Failed to initialize account",
-          variant: "error",
-        });
-        return;
-      }
-
+      // AppFrame prepares the workspace and handles temporary failures without logging out.
       router.replace("/dashboard");
+    } catch {
+      toast({ title: "Unable to connect", description: "Please check your connection and try again.", variant: "error" });
     } finally {
       setIsLoading(false);
     }

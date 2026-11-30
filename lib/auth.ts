@@ -181,6 +181,11 @@ export async function getAuthenticatedUser(request: Request): Promise<User> {
 
   const { data, error } = await getSupabaseClient().auth.getUser(token);
 
+  if (error && (!error.status || error.status === 429 || error.status >= 500)) {
+    // An unavailable auth service does not establish that the session is invalid.
+    throw new Error("Authentication service temporarily unavailable");
+  }
+
   if (error || !data.user) {
     throw new AuthenticationError("Invalid or expired authentication token");
   }
